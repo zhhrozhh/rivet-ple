@@ -2,7 +2,9 @@
 
 A single-task harness for Physical-Engineering’s Last Exam. A tool-free Gemini turn selects a Markdown workflow from the task instruction and available apps. The work turn runs agy with an isolated task-specific MCP configuration. Afterward, the harness reopens the declared files in the task container and can run one repair turn before returning the handoff to PLE.
 
-The built-in checks cover file existence, ZIP integrity, PDF page count when declared by the agent, and duplicated totals on supported Excel cost sheets. PDF and Excel checks use PyMuPDF and openpyxl in the task image. The workflow prompts cover source traceability and engineering self-checks. The official grader runs independently.
+The Go entrypoint in `cmd/ple-harness` serves the PLE WebSocket and registers the separately versioned `rivet-ple-workflows` module with `rivet-engine`. The engine routes tasks and advances workflow turns. The plugin supplies workflow prompts, verification and repair policy. The Python agy worker handles model calls, usage and task-scoped MCP access. The submission vendors the exact module revisions in `go.mod` for standalone builds.
+
+The plugin checks cover file existence, ZIP integrity, PDF page count when declared by the agent, and duplicated totals on supported Excel cost sheets. PDF and Excel checks use PyMuPDF and openpyxl in the task image. The workflow prompts cover source traceability and engineering self-checks. The official grader runs independently.
 
 ## Run with the official PLE kit
 

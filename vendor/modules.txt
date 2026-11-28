@@ -1,0 +1,9 @@
+# github.com/gorilla/websocket v1.5.3
+## explicit; go 1.12
+github.com/gorilla/websocket
+# github.com/zhhrozhh/rivet-engine v0.0.0-20261128230022-ee56a9b30bca
+## explicit; go 1.19
+github.com/zhhrozhh/rivet-engine
+# github.com/zhhrozhh/rivet-ple-workflows v0.0.0-20261128230022-cbf61576e680
+## explicit; go 1.19
+github.com/zhhrozhh/rivet-ple-workflows

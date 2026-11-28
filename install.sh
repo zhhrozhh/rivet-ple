@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Build step: the pinned agy binary (checksum verified) and a Python venv for serve.py, all under /opt/harness.
+# Install the agy provider and compile the vendored Go harness.
 set -euo pipefail
 # agy 1.4.10
 AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.4.10-5501573669978112/linux-x64/cli_linux_x64.tar.gz
@@ -27,3 +27,8 @@ mv /opt/harness/bin/antigravity /opt/harness/bin/agy
 rm /tmp/agy.tar.gz
 uv venv --python 3.12 /opt/harness/venv
 uv pip install --python /opt/harness/venv/bin/python -r "$(dirname "$0")/requirements.txt"
+
+apt-get update -qq
+apt-get install -y --no-install-recommends golang-go
+cd "$(dirname "$0")"
+CGO_ENABLED=0 go build -trimpath -mod=vendor -o /opt/harness/bin/ple-harness ./cmd/ple-harness
