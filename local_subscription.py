@@ -19,4 +19,4 @@ with tempfile.TemporaryDirectory() as build:
     subprocess.run(["go", "build", "-mod=vendor", "-o", binary, "./cmd/ple-harness"], check=True, env={**os.environ, "GOWORK": "off"})
     fd = os.open(binary, os.O_RDONLY)
     os.set_inheritable(fd, True)
-os.execv(fd, ["ple-harness", "-listen", f"127.0.0.1:{args.port}", "-python", sys.executable])
+os.execve(fd, ["ple-harness", "-listen", f"127.0.0.1:{args.port}", "-python", sys.executable], os.environ)

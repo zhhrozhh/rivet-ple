@@ -31,4 +31,4 @@ uv pip install --python /opt/harness/venv/bin/python -r "$(dirname "$0")/require
 apt-get update -qq
 apt-get install -y --no-install-recommends golang-go
 cd "$(dirname "$0")"
-CGO_ENABLED=0 go build -trimpath -mod=vendor -o /opt/harness/bin/ple-harness ./cmd/ple-harness
+CGO_ENABLED=0 go build -buildvcs=false -trimpath -mod=vendor -o /opt/harness/bin/ple-harness ./cmd/ple-harness
