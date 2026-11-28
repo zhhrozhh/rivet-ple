@@ -16,5 +16,3 @@ name: rivet-ple
 model_api: google-cloud/gemini-3.8-flash
 install: bash {src}/install.sh
 serve: /opt/harness/bin/ple-harness
-env:
-  AGY_EFFORT: "high"

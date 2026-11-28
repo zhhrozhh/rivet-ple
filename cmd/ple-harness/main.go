@@ -19,6 +19,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	engine "github.com/zhhrozhh/rivet-engine"
+	"github.com/zhhrozhh/rivet-engine/gemini"
 	workflows "github.com/zhhrozhh/rivet-ple-workflows"
 )
 
@@ -51,18 +52,43 @@ func (h *host) Call(ctx context.Context, op string, args json.RawMessage) (json.
 		return r.Value, nil
 	}
 }
-func (h *host) Turn(ctx context.Context, t engine.Turn) (string, error) {
-	args, err := json.Marshal(t)
-	if err != nil {
-		return "", err
+
+// Subscription models return one decision with no local tools enabled.
+func (h *host) subscriptionStep(ctx context.Context, prompt string, tools []engine.Tool, results []engine.Result) (engine.ModelStep, error) {
+	var step engine.ModelStep
+	agent := "router"
+	if len(tools) > 0 {
+		agent = "task-agent"
+		if results != nil {
+			data, err := json.Marshal(results)
+			if err != nil {
+				return step, err
+			}
+			prompt = "Tool results: " + string(data)
+		} else {
+			data, err := json.Marshal(tools)
+			if err != nil {
+				return step, err
+			}
+			prompt += "\nAvailable functions: " + string(data)
+		}
+		prompt += "\nReturn one JSON object: {\"calls\":[{\"name\":\"function name\",\"args\":{}}]} for actions, or {\"text\":\"final answer as a string\"} when finished."
 	}
-	raw, err := h.Call(ctx, "turn", args)
+	args, _ := json.Marshal(map[string]string{"agent": agent, "prompt": prompt})
+	raw, err := h.Call(ctx, "model", args)
 	if err != nil {
-		return "", err
+		return step, err
 	}
-	var result string
-	err = json.Unmarshal(raw, &result)
-	return result, err
+	var answer string
+	if err = json.Unmarshal(raw, &answer); err != nil {
+		return step, err
+	}
+	if len(tools) == 0 {
+		step.Text = answer
+		return step, nil
+	}
+	err = json.Unmarshal([]byte(engine.JSONText(answer)), &step)
+	return step, err
 }
 
 type server struct {
@@ -189,7 +215,36 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, srv := range task.Servers {
 			t.Tools = append(t.Tools, srv.Name)
 		}
-		return s.registry.Run(ctx, h, t)
+		rawTools, err := h.Call(ctx, "catalog", json.RawMessage("{}"))
+		if err != nil {
+			return "", err
+		}
+		var loop engine.ToolLoop
+		if err = json.Unmarshal(rawTools, &loop.Catalog); err != nil {
+			return "", err
+		}
+		// The validator has a host-only exec operation. Model functions must always
+		// pass through the tool allowlist and have their arguments wrapped for dispatch.
+		loop.Execute = func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+			if name == "exec" {
+				return h.Call(ctx, "exec", args)
+			}
+			payload, err := json.Marshal(engine.Invocation{Name: name, Args: args})
+			if err != nil {
+				return nil, err
+			}
+			return h.Call(ctx, "tool", payload)
+		}
+		if os.Getenv("RIVET_SUBSCRIPTION") == "1" {
+			loop.Model = h.subscriptionStep
+		} else {
+			client := gemini.Client{Base: os.Getenv("GOOGLE_GEMINI_BASE_URL"), Key: os.Getenv("GEMINI_API_KEY"), Model: os.Getenv("MODEL_NAME")}
+			client.Usage = func(u gemini.Usage) error {
+				return write(map[string]interface{}{"type": "usage", "model": client.Model, "input_tokens": u.Input, "cache_read_tokens": u.Cached, "output_tokens": u.Output + u.Thoughts})
+			}
+			loop.Model = client.Step
+		}
+		return s.registry.Run(ctx, &loop, t)
 	}
 	answer, err := run()
 	if ctx.Err() != nil {

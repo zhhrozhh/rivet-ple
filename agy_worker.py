@@ -13,7 +13,8 @@ import agy_runner as agy
 import taskbridge
 
 class TaskRunner:
-    def __init__(self, session, relay, home):
+    def __init__(self, session, relay, home, agy_path):
+        self.agy_path = agy_path
         self.session = session
         self.relay = relay
         self.home = home
@@ -25,7 +26,7 @@ class TaskRunner:
         self.turn_number += 1
         stream = self.home / f"turn-{self.turn_number}.jsonl"
         args, standard_input = agy.prompt_input(prompt)
-        argv = [agy.AGY, *args, "--agent", agent, "--model", agy.model_slug(),
+        argv = [self.agy_path, *args, "--agent", agent, "--model", os.environ["AGY_MODEL"],
                 "--output-format", "stream-json", "--dangerously-skip-permissions"]
         if agent == "task-agent" and self.conversation:
             argv.extend(("--conversation", self.conversation))
@@ -77,10 +78,9 @@ async def main():
     )
     session = taskbridge.Session(Transport(), json.loads(await stream.readline()))
     if os.environ.get("RIVET_SUBSCRIPTION") == "1":
-        agy.AGY = shutil.which("agy")
-        if not agy.AGY:
+        agy_path = shutil.which("agy")
+        if not agy_path:
             raise RuntimeError("agy executable missing")
-        agy.SETTINGS.pop("modelProvider", None)
     requests = asyncio.Queue()
 
     async def read():
@@ -101,24 +101,70 @@ async def main():
         with tempfile.TemporaryDirectory(prefix="rivet-") as scratch:
             home = Path(scratch)
             async with taskbridge.Relay(session) as relay:
-                await agy.configure(session, relay, home)
-                config = home / ".gemini" / "config"
-                mcp = config / "mcp_config.json"
-                enabled = mcp.read_bytes()
-                (config / "agents" / "router.md").write_text(
-                    "---\nname: router\ndescription: Selects a workflow.\ntools: []\n---\n"
-                    "# System Prompt\nClassify the input and return the requested JSON."
-                )
-                runner = TaskRunner(session, relay, home)
+                os.environ.update(TASK_RELAY_URL=relay.url, TASK_WORKDIR=session.workdir)
+                import task_mcp
+                catalog = list(task_mcp.TOOLS)
+                apps = {}
+                for server in session.mcp_servers:
+                    client = taskbridge.MCPClient(session, server["url"], client="rivet")
+                    try:
+                        await client.initialize()
+                        tools = await client.list_tools()
+                    except Exception as exc:
+                        await session.log(f"MCP discovery failed for {server['name']}: {exc}")
+                        continue
+                    apps[server["name"]] = (client, {t["name"]: t for t in tools})
+                if apps:
+                    for name, description, props in [
+                        ("find_app_tools", "Search task MCP tool names and descriptions. Use offset to page through available schemas.", {"query": "string", "offset": "integer"}),
+                        ("call_app_tool", "Call a discovered task MCP tool. Supply arguments_json as a JSON object encoded as a string.", {"server": "string", "tool": "string", "arguments_json": "string"}),
+                    ]:
+                        catalog.append({"name": name, "description": description, "inputSchema": {
+                            "type": "object", "properties": {k: {"type": v} for k, v in props.items()},
+                            "required": list(props) if name == "call_app_tool" else [],
+                        }})
+                if os.environ.get("RIVET_SUBSCRIPTION") == "1":
+                    config = home / ".gemini" / "config"
+                    (config / "agents").mkdir(parents=True)
+                    (config / "mcp_config.json").write_text('{"mcpServers":{}}')
+                    for name in ("router", "task-agent"):
+                        (config / "agents" / f"{name}.md").write_text(
+                            f"---\nname: {name}\ndescription: Returns model decisions.\ntools: []\n---\n"
+                            "# System Prompt\nRespond to the supplied prompt. All external actions are handled by the caller."
+                        )
+                    settings = home / ".gemini" / "antigravity-cli" / "settings.json"
+                    settings.parent.mkdir()
+                    settings.write_text(json.dumps(agy.SETTINGS))
+                    (home / "workspace").mkdir()
+                    runner = TaskRunner(session, relay, home, agy_path)
                 while req := await requests.get():
                     try:
-                        if req["op"] == "turn":
-                            turn = req["args"]
-                            mcp.write_bytes(enabled if turn["tools"] else b'{"mcpServers":{}}')
-                            value = await runner.turn(
-                                turn["prompt"], agent="task-agent" if turn["tools"] else "router",
-                                reserve=turn["reserve"], max_seconds=turn.get("timeout"),
-                            )
+                        args = req["args"]
+                        if req["op"] == "catalog":
+                            value = [{"name": t["name"], "description": t["description"],
+                                      "parametersJsonSchema": t["inputSchema"]} for t in catalog]
+                        elif req["op"] == "model":
+                            value = await runner.turn(args["prompt"], agent=args["agent"], reserve=0)
+                        elif req["op"] == "tool":
+                            name, params = args["name"], args.get("args") or {}
+                            if name in task_mcp.HANDLERS:
+                                value = {"content": await asyncio.to_thread(task_mcp.HANDLERS[name], **params)}
+                            elif name == "find_app_tools":
+                                query = params.get("query", "").casefold()
+                                offset = max(0, params.get("offset", 0))
+                                matches = [{"server": server, **tool} for server, (_, tools) in apps.items()
+                                           for tool in tools.values() if query in
+                                           (server + " " + tool["name"] + " " + tool.get("description", "")).casefold()]
+                                value = {"tools": matches[offset:offset+10], "total": len(matches)}
+                            elif name == "call_app_tool":
+                                client, tools = apps[params["server"]]
+                                tool = tools[params["tool"]]
+                                arguments = json.loads(params["arguments_json"])
+                                if not isinstance(arguments, dict):
+                                    raise ValueError("arguments_json must encode an object")
+                                value = await client.call_tool(tool["name"], arguments)
+                            else:
+                                raise ValueError(f"unknown tool {name}")
                         elif req["op"] == "exec":
                             value = await session.exec(**req["args"])
                         else:
