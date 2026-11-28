@@ -23,7 +23,8 @@ def model_step(n, body):
         assert "tools" not in body
         return [{"text": '{"workflow":"general"}'}]
     names = {t["name"] for t in body["tools"][0]["functionDeclarations"]}
-    assert {"shell", "write_file", "read_file", "edit_file", "find_app_tools", "call_app_tool"} == names
+    assert {"shell", "write_file", "read_file", "edit_file", "find_app_tools", "call_app_tool",
+            "workflow_proceed", "workflow_finish"} == names
     if n == 2:
         assert len(history) == 1
         return [dict(call("write_file", {"path": "hello.txt", "content": "hello"}, 1),
@@ -37,9 +38,17 @@ def model_step(n, body):
         return [call("call_app_tool", {"server": "lab", "tool": "lookup",
                                        "arguments_json": '{"code":7}'}, 3),
                 call("exec", {"command": "forbidden"}, 4)]
-    assert n == 4
-    assert "test-lookup-result" in str(responses[0])
-    assert "unknown tool" in responses[1]["response"]["error"]
+    if n == 4:
+        assert "test-lookup-result" in str(responses[0])
+        assert "unknown tool" in responses[1]["response"]["error"]
+        return [call("workflow_proceed", {"to_step":"9"}, 5)]
+    if n == 5:
+        assert "no transition" in str(responses[0])
+        return [call("workflow_proceed", {"to_step":"1","prev_step_summary":"checked"}, 6)]
+    if n == 6:
+        assert "[final]" in str(responses[0])
+        return [call("workflow_finish", {"summary":"verified"}, 7)]
+    assert n == 7 and "Workflow finished" in str(responses[0])
     return [{"text": '{"paths":["hello.txt"],"summary":"verified"}'}]
 
 
@@ -115,7 +124,7 @@ async def test(binary, interpreter):
                         actions.append("validate")
                         fields = {"output":"[]","exit_code":0}
                     await ws.send(json.dumps({"type":"result","id":m["id"],"ok":True,**fields}))
-                assert count == usage == 4 and actions == ["write","app","validate"]
+                assert count == usage == 7 and actions == ["write","app","validate"]
         finally:
             p.terminate()
             await p.wait()

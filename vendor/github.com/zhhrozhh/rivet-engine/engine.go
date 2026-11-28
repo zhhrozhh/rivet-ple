@@ -25,6 +25,7 @@ type Host interface {
 }
 type Workflow struct {
 	Name, Description string
+	Run               func(context.Context, Host, Task, Selection) (string, error)
 	Start             func(Task, Selection) Turn
 	Advance           func(context.Context, Host, Selection, int, string) (Transition, error)
 	MetadataHint      string
@@ -47,7 +48,7 @@ func (r *Registry) Register(w Workflow, fallback bool) error {
 	if r.entries == nil {
 		r.entries = map[string]Workflow{}
 	}
-	if w.Name == "" || w.Description == "" || w.Start == nil || w.Advance == nil {
+	if w.Name == "" || w.Description == "" || (w.Run == nil && (w.Start == nil || w.Advance == nil)) {
 		return fmt.Errorf("incomplete workflow %q", w.Name)
 	}
 	if _, ok := r.entries[w.Name]; ok {
@@ -97,6 +98,9 @@ func (r *Registry) Run(ctx context.Context, h Host, t Task) (string, error) {
 			return "", fmt.Errorf("unrecognised workflow %q", selection.Workflow)
 		}
 		selection.Workflow = w.Name
+	}
+	if w.Run != nil {
+		return w.Run(ctx, h, t, selection)
 	}
 	turn := w.Start(t, selection)
 	for n := 1; ; n++ {

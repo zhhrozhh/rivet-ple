@@ -6,6 +6,14 @@ The Go entrypoint in `cmd/ple-harness` serves the PLE WebSocket and registers th
 
 The plugin checks cover file existence, ZIP integrity, PDF page count when declared by the agent, and duplicated totals on supported Excel cost sheets. PDF and Excel checks use PyMuPDF and openpyxl in the task image. The workflow prompts cover source traceability and engineering self-checks. The official grader runs independently.
 
+## Authoring workflows
+
+Edit `workflows/<name>/flow.md` in the `rivet-ple-workflows` repository. Registration discovers documents under that directory. The nested directory name is the workflow ID. The loader also accepts a flat `<name>.md` and prefers the nested file when both exist.
+
+Use Plexum frontmatter (`name`, `description`, inline `tags`) and its Markdown sections. Put the routing description in `## Description`, numbered steps in `## Procedure`, and permitted edges such as `0 -> 1` in `## Rule`. Mark a terminal step with `[final]`. Optional `## Appendix` and `## QnA` sections provide reference material. The four bundled workflows run one step at a time using `workflow_proceed` and `workflow_finish`. The PLE plugin checks the delivered files after the workflow finishes.
+
+The parser and expression syntax follow Plexum revision `a85337dff5c7`. Host-driven `[auto]` steps can address tools available in the task catalog. Workflows requiring Plexum-only tools, nested agent workflows or persistent agent state need the corresponding host capabilities.
+
 ## Run with the official PLE kit
 
 Use the PLE checkout alongside this repository. The submission defaults to the sponsored Gemini 3.8 Flash model and the native Gemini function-calling adapter.

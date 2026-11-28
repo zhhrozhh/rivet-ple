@@ -9,22 +9,52 @@ import (
 	"time"
 
 	engine "github.com/zhhrozhh/rivet-engine"
+	"github.com/zhhrozhh/rivet-engine/workflow"
 )
 
-//go:embed workflows/*.md validate_delivery.py
+//go:embed workflows validate_delivery.py
 var files embed.FS
 
 func Register(r *engine.Registry) error {
-	for _, name := range []string{"cad-model", "calculation-package", "general", "project-review"} {
-		b, err := files.ReadFile("workflows/" + name + ".md")
-		if err != nil {
-			return err
+	docs, err := workflow.ReadLibrary(files, "workflows")
+	if err != nil {
+		return err
+	}
+	for _, definition := range docs {
+		doc := definition
+		description := doc.Description
+		if description == "" {
+			description = doc.Parsed.Description
 		}
-		guide := string(b)
-		lines := strings.Split(guide, "\n")
-		if err = r.Register(engine.Workflow{Name: name, Description: lines[2], MetadataHint: "Include explicit output paths in metadata.paths.", Start: func(t engine.Task, _ engine.Selection) engine.Turn {
-			return engine.Turn{Prompt: "Task:\n" + t.Instruction + "\nWorkflow:\n" + guide + "\n" + handoff, Tools: true, Reserve: 120}
-		}, Advance: advance}, name == "general"); err != nil {
+		if len(doc.Tags) > 0 {
+			description += " (" + strings.Join(doc.Tags, ", ") + ")"
+		}
+		err = r.Register(engine.Workflow{Name: doc.Name, Description: description, MetadataHint: "Include explicit output paths in metadata.paths.", Run: func(ctx context.Context, h engine.Host, t engine.Task, s engine.Selection) (string, error) {
+			runner, ok := h.(interface {
+				RunDocument(context.Context, *workflow.Workflow, engine.Task, string) (string, error)
+			})
+			if !ok {
+				return "", fmt.Errorf("host lacks workflow runtime")
+			}
+			answer, err := runner.RunDocument(ctx, doc, t, handoff)
+			if err != nil {
+				return "", err
+			}
+			for turn := 1; ; turn++ {
+				transition, err := advance(ctx, h, s, turn, answer)
+				if err != nil {
+					return "", err
+				}
+				if transition.Next == nil {
+					return transition.Final, nil
+				}
+				answer, err = h.Turn(ctx, *transition.Next)
+				if err != nil {
+					return "", err
+				}
+			}
+		}}, doc.Name == "general")
+		if err != nil {
 			return err
 		}
 	}
