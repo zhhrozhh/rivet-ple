@@ -2,6 +2,7 @@ package pleworkflows
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -36,11 +37,7 @@ func intakeExec(ctx context.Context, h engine.Host, cmd string) (string, error) 
 
 // Prepare runs once per task, before semantic routing. The scratch files live
 // inside the task container and stay out of its deliverable directories.
-func Prepare(ctx context.Context, h engine.Host, t engine.Task) (engine.Task, error) {
-	runner, ok := h.(documentRunner)
-	if !ok {
-		return t, fmt.Errorf("host lacks workflow runtime")
-	}
+func Prepare(ctx context.Context, h *engine.ToolLoop, t engine.Task) (engine.Task, error) {
 	docs, err := workflow.ReadLibrary(files, "preparation")
 	if err != nil {
 		return t, err
@@ -59,49 +56,85 @@ func Prepare(ctx context.Context, h engine.Host, t engine.Task) (engine.Task, er
 	if err != nil {
 		return t, err
 	}
-	contract := fmt.Sprintf("Write %s/intake.json as one UTF-8 JSON object matching this JSON Schema. Use empty arrays for absent optional content. Include all required keys. Keep the primary deliverable in task_summary. Use absolute task-container paths for files and roots, parent.zip!member for archive members and app URIs for records. State how you searched in file_catalog.scope. Include every regular file below declared roots; explain exclusions and unreadable items. Goals and plan steps must be nonempty. Reference instruction or source locators for constraints. Mark assumptions and conflicts in open_issues. End with a short completion message. Schema:\n%s", dir, schema)
-	if _, err = runner.RunDocument(ctx, docs[0], t, contract); err != nil {
-		return t, err
-	}
 	script, err := files.ReadFile("check_intake.py")
 	if err != nil {
 		return t, err
 	}
-	type reportCheck struct {
-		Issues              []string `json:"issues"`
-		Summary             string
-		Objectives, Targets []string
+	// Keep the provider declaration portable; the task-side validator applies
+	// the canonical schema, including constraints the model API may not enforce.
+	var params map[string]interface{}
+	if err = json.Unmarshal(schema, &params); err != nil {
+		return t, err
 	}
-	check := func() (reportCheck, error) {
-		var result reportCheck
-		raw, err := intakeExec(ctx, h, "python3 - "+quote(dir)+quote(string(schema))+"<<'RIVET_INTAKE'\n"+string(script)+"\nRIVET_INTAKE")
-		if err != nil {
-			return result, err
+	delete(params, "$schema")
+	props := params["properties"].(map[string]interface{})
+	props["schema_version"] = map[string]interface{}{"type": "string", "enum": []string{"1.0"}}
+
+	const name = "save_intake"
+	local := *h
+	for _, tool := range local.Catalog {
+		if tool.Name == name {
+			return t, fmt.Errorf("duplicate tool %s", name)
 		}
-		err = json.Unmarshal([]byte(raw), &result)
-		return result, err
 	}
-	result, err := check()
+	declaration, err := json.Marshal(params)
 	if err != nil {
 		return t, err
 	}
-	if len(result.Issues) > 0 {
-		_, err = h.Turn(ctx, engine.Turn{Tools: true, Prompt: "Correct intake.json. " + contract + "\nValidation findings:\n" + strings.Join(result.Issues, "\n")})
+	local.Catalog = append(append([]engine.Tool(nil), local.Catalog...), engine.Tool{Name: name, Description: "Validate the intake fields and file catalog in the task workspace, then atomically save intake.json. Correct any returned issues and call again.", Schema: declaration})
+	type receipt struct {
+		OK     bool     `json:"ok"`
+		Path   string   `json:"path"`
+		Issues []string `json:"issues"`
+	}
+	var saved struct {
+		Summary      string `json:"task_summary"`
+		Objectives   []string
+		Deliverables []struct{ Target string }
+	}
+	local.Execute = func(ctx context.Context, op string, args json.RawMessage) (json.RawMessage, error) {
+		if op != name {
+			return h.Call(ctx, op, args)
+		}
+		// The evaluator supports long exec scripts. Encode JSON as data, outside
+		// shell arguments, so quotes, newlines and large catalogs round-trip.
+		encoded := base64.StdEncoding.EncodeToString(args)
+		cmd := "python3 - " + quote(dir) + quote(string(schema)) + "<<'RIVET_INTAKE'\n" + string(script) + "\nprint(json.dumps(save_encoded(directory, schema, '" + encoded + "')))\nRIVET_INTAKE"
+		raw, err := intakeExec(ctx, h, cmd)
+		if err != nil {
+			return nil, err
+		}
+		var result receipt
+		if err = json.Unmarshal([]byte(raw), &result); err != nil {
+			return nil, err
+		}
+		if result.OK {
+			if result.Path != dir+"/intake.json" {
+				return nil, fmt.Errorf("unexpected intake output path")
+			}
+			if err = json.Unmarshal(args, &saved); err != nil {
+				return nil, err
+			}
+		}
+		return json.RawMessage(raw), nil
+	}
+	contract := "Call save_intake with the report fields as native arguments. Correct its issues until it returns ok=true, then call workflow_finish."
+	if _, err = local.RunDocument(ctx, docs[0], t, contract); err != nil {
+		return t, err
+	}
+	if saved.Summary == "" {
+		_, err = local.Turn(ctx, engine.Turn{Tools: true, Prompt: "The workflow ended without a successful save_intake call. " + contract + " This correction turn can end immediately after a successful save."})
 		if err != nil {
 			return t, err
 		}
-		result, err = check()
-		if err != nil {
-			return t, err
+		if saved.Summary == "" {
+			return t, fmt.Errorf("intake ended without a validated save_intake result")
 		}
 	}
-	if result.Summary == "" {
-		return t, fmt.Errorf("intake.json failed schema validation: %s", strings.Join(result.Issues, "; "))
+	var targets []string
+	for _, d := range saved.Deliverables {
+		targets = append(targets, d.Target)
 	}
-	status := "OK"
-	if len(result.Issues) > 0 {
-		status = strings.Join(result.Issues, "; ")
-	}
-	t.Instruction += "\n\nPreparation notes (derived from the task):\n" + result.Summary + "\nObjectives: " + strings.Join(result.Objectives, "; ") + "\nDeliverables: " + strings.Join(result.Targets, "; ") + "\nRead " + dir + "/intake.json for the plan, constraints, source catalog and open issues. Coverage check: " + status
+	t.Instruction += "\n\nPreparation notes (derived from the task):\n" + saved.Summary + "\nObjectives: " + strings.Join(saved.Objectives, "; ") + "\nDeliverables: " + strings.Join(targets, "; ") + "\nRead " + dir + "/intake.json for the plan, constraints, source catalog and open issues. Coverage check: OK"
 	return t, nil
 }

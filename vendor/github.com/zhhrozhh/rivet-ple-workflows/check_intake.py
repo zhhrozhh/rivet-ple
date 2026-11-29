@@ -1,5 +1,7 @@
 """Check the preparation handoff against the declared input roots."""
+import base64
 import json
+import tempfile
 import os
 import re
 from pathlib import Path
@@ -67,19 +69,28 @@ def coverage(directory, index):
                     yield f"missing file: {path}"
 
 
-def inspect(directory, schema):
+def save_encoded(directory, schema, encoded):
     from itertools import islice
     try:
-        report = json.loads((directory / "intake.json").read_text())
+        report = json.loads(base64.b64decode(encoded, validate=True))
         issues = list(islice(schema_errors(report, schema), 40))
+        if not issues:
+            issues = list(islice(coverage(directory, report["file_catalog"]), 40))
         if issues:
-            return {"issues": issues}
-        issues = list(islice(coverage(directory, report["file_catalog"]), 40))
-        return {"issues": issues, "summary": report["task_summary"], "objectives": report["objectives"],
-                "targets": [item["target"] for item in report["deliverables"]]}
+            return {"ok": False, "issues": issues}
+        output = directory / "intake.json"
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as tmp:
+            try:
+                json.dump(report, tmp, ensure_ascii=False, indent=2)
+                tmp.write("\n")
+                tmp.close()
+                os.replace(tmp.name, output)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+        return {"ok": True, "path": str(output)}
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return {"issues": [f"unusable intake: {exc}"]}
+        return {"ok": False, "issues": [str(exc)]}
 
 
 if __name__ == "__main__":
-    print(json.dumps(inspect(Path(sys.argv[1]), json.loads(sys.argv[2]))))
+    directory, schema = Path(sys.argv[1]), json.loads(sys.argv[2])

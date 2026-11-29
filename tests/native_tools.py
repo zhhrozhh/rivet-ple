@@ -3,7 +3,7 @@ import asyncio
 import base64
 import json
 import os
-import runpy
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -17,12 +17,12 @@ def call(name, args, number):
     return {"functionCall": {"name": name, "args": args, "id": str(number)}}
 
 
-def model_step(n, body):
+def model_step(n, body, project):
     history = body["contents"]
     parts = history[-1]["parts"]
     # Preparation runs before the tool-free router. Make the fixture inspect an
     # input, write both handoff files and advance the real workflow controls.
-    scratch = "/tmp/rivet-intake.fixture"
+    source_path = str(project / "source.txt")
     if n == 1:
         assert "evidence-backed brief" in str(parts)
         return [call("workflow_proceed", {"to_step":"1"}, 11)]
@@ -35,20 +35,26 @@ def model_step(n, body):
         assert "engineering input" in str(parts)
         return [call("workflow_proceed", {"to_step":"3"}, 15)]
     if n == 5:
-        source = {"path":"/work/source.txt","summary":"engineering input","status":"inspected",
+        declarations = body["tools"][0]["functionDeclarations"]
+        assert "task_summary" in next(t for t in declarations if t["name"] == "save_intake")["parametersJsonSchema"]["required"]
+        return [call("save_intake", {"schema_version":"1.0"}, 16)]
+    if n == 6:
+        assert "$.task_summary: missing" in str(parts)
+        source = {"path":source_path,"summary":"engineering input","status":"inspected",
                   "importance":"high","reason":"task source","use":"deliverable","evidence":"line 1"}
-        index = {"scope":"listed /work", "roots":["/work"], "files":[source]}
+        index = {"scope":"listed /work", "roots":[str(project)], "files":[source]}
         source["role"] = "input"
         report = {"schema_version":"1.0", "task_summary":"Use the indexed engineering input.",
                   "objectives":["Write hello.txt"],"deliverables":[{"target":"hello.txt","format":"text",
                   "acceptance_checks":["contains hello"]}], "constraints":[], "notes":[], "open_issues":[],
-                  "task_plan":[{"action":"Write file","inputs":["/work/source.txt"],"expected_result":"hello.txt"}],
+                  "task_plan":[{"action":"Write file","inputs":[source_path],"expected_result":"hello.txt"}],
                   "file_catalog":index}
-        return [call("write_file", {"path":scratch+"/intake.json","content":json.dumps(report)},17),
+        return [call("save_intake", report,17),
                 call("workflow_finish", {"summary":"inputs indexed"},18)]
-    if n == 6:
+    if n == 7:
+        assert "intake.json" in str(parts)
         return [{"text":"Intake completed."}]
-    n -= 6
+    n -= 7
     if n == 1:
         assert "tools" not in body and "indexed engineering input" in str(parts) and "Coverage check: OK" in str(parts)
         return [{"text": '{"workflow":"general"}'}]
@@ -82,7 +88,10 @@ def model_step(n, body):
     return [{"text": '{"paths":["hello.txt"],"summary":"verified"}'}]
 
 
-async def test(binary, interpreter):
+async def test(binary, interpreter, scratch):
+    project = scratch / "inputs"
+    project.mkdir()
+    (project / "source.txt").write_text("engineering input")
     count = 0
     errors = []
     async def model(reader, writer):
@@ -94,7 +103,7 @@ async def test(binary, interpreter):
             size = int(next(h.split(":")[1] for h in headers if h.startswith("content-length:")))
             body = json.loads(await reader.readexactly(size))
             count += 1
-            parts = model_step(count, body)
+            parts = model_step(count, body, project)
             data = json.dumps({"candidates": [{"content": {"role": "model", "parts": parts}}],
                                "usageMetadata": {"promptTokenCount": 11, "cachedContentTokenCount": 2,
                                                  "thoughtsTokenCount": 3, "candidatesTokenCount": 4}}).encode()
@@ -146,31 +155,24 @@ async def test(binary, interpreter):
                         data = json.dumps({"jsonrpc":"2.0","id":rpc.get("id"),"result":result}).encode()
                         fields = {"status":200,"headers":{},"body_b64":base64.b64encode(data).decode()}
                     elif kind == "exec" and m["command"].startswith("mktemp -d /tmp/rivet-intake."):
-                        fields = {"exit_code":0,"output":"/tmp/rivet-intake.fixture"}
+                        fields = {"exit_code":0,"output":str(scratch)}
                     elif kind == "exec" and m["command"] == "ls /work":
                         fields = {"exit_code":0,"output":"source.txt"}
                     elif kind == "read_file":
                         assert m["path"] == "/work/source.txt"
                         fields = {"size":17,"content_b64":base64.b64encode(b"engineering input").decode()}
-                    elif kind == "write_file" and m["path"].startswith("/tmp/rivet-intake.fixture/"):
-                        actions.append(Path(m["path"]).name)
-                        intake_bytes = base64.b64decode(m["content_b64"])
-                        fields = {"size":len(intake_bytes)}
                     elif kind == "exec" and "RIVET_INTAKE" in m["command"]:
-                        assert actions == ["intake.json"]
-                        pkg = ROOT / "vendor/github.com/zhhrozhh/rivet-ple-workflows"
-                        schema = json.loads((pkg/"intake.schema.json").read_text())
-                        with tempfile.TemporaryDirectory() as td:
-                            scratch = Path(td)/"scratch"
-                            scratch.mkdir()
-                            project = Path(td)/"work"
-                            project.mkdir()
-                            (project/"source.txt").write_text("engineering input")
-                            (scratch/"intake.json").write_text(intake_bytes.decode().replace("/work",str(project)))
-                            inspect = runpy.run_path(str(pkg/"check_intake.py"))["inspect"]
-                            result = inspect(scratch, schema)
-                            assert result["issues"] == [], result
-                            fields = {"exit_code":0,"output":json.dumps(result)}
+                        out = subprocess.check_output(["bash","-c",m["command"]], text=True)
+                        receipt = json.loads(out)
+                        target = scratch / "intake.json"
+                        if receipt["ok"]:
+                            assert receipt["path"] == str(target)
+                            assert json.loads(target.read_text())["task_summary"] == "Use the indexed engineering input."
+                            actions.append("intake.json")
+                        else:
+                            assert not target.exists()
+                            actions.append("rejected")
+                        fields = {"exit_code":0,"output":out}
                     elif kind == "write_file":
                         assert m["path"] == "/work/hello.txt" and base64.b64decode(m["content_b64"]) == b"hello"
                         actions.append("write")
@@ -180,7 +182,7 @@ async def test(binary, interpreter):
                         actions.append("validate")
                         fields = {"output":"[]","exit_code":0}
                     await ws.send(json.dumps({"type":"result","id":m["id"],"ok":True,**fields}))
-                assert count == usage == 13 and actions == ["intake.json","write","app","validate"]
+                assert count == usage == 14 and actions == ["rejected","intake.json","write","app","validate"]
         finally:
             p.terminate()
             await p.wait()
@@ -192,5 +194,6 @@ if __name__ == "__main__":
         binary = Path(tmp) / "harness"
         subprocess.run(["go","build","-mod=vendor","-o",binary,"./cmd/ple-harness"],
                        cwd=ROOT, env={**os.environ,"GOWORK":"off"}, check=True)
-        asyncio.run(test(binary, sys.executable))
+        with tempfile.TemporaryDirectory(prefix="rivet-intake.",dir="/tmp") as scratch:
+            asyncio.run(test(binary, sys.executable, Path(scratch)))
     print("PASS native Gemini function calls, PLE file and MCP results, usage, and allowlist")
