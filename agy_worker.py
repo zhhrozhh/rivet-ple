@@ -144,6 +144,10 @@ async def main():
                             value = [{"name": t["name"], "description": t["description"],
                                       "parametersJsonSchema": t["inputSchema"]} for t in catalog]
                         elif req["op"] == "model":
+                            if args.get("require_resume"):
+                                if not runner.conversation:
+                                    raise ValueError("Cannot correct the response without its agy conversation ID")
+                                await session.log("Retrying malformed tool batch in the same agy conversation")
                             value = await runner.turn(args["prompt"], agent=args["agent"], reserve=0)
                         elif req["op"] == "tool":
                             name, params = args["name"], args.get("args") or {}

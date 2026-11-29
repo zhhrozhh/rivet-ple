@@ -74,21 +74,47 @@ func (h *host) subscriptionStep(ctx context.Context, prompt string, tools []engi
 		}
 		prompt += "\nReturn one JSON object: {\"calls\":[{\"name\":\"function name\",\"args\":{}}]} for actions, or {\"text\":\"final answer as a string\"} when finished."
 	}
-	args, _ := json.Marshal(map[string]string{"agent": agent, "prompt": prompt})
-	raw, err := h.Call(ctx, "model", args)
-	if err != nil {
-		return step, err
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return engine.ModelStep{}, err
+		}
+		request := map[string]interface{}{"agent": agent, "prompt": prompt}
+		if attempt > 0 {
+			request["require_resume"] = true
+		}
+		args, err := json.Marshal(request)
+		if err != nil {
+			return engine.ModelStep{}, err
+		}
+		raw, err := h.Call(ctx, "model", args)
+		if err != nil {
+			return engine.ModelStep{}, err
+		}
+		var answer string
+		if err = json.Unmarshal(raw, &answer); err != nil {
+			return engine.ModelStep{}, err
+		}
+		if len(tools) == 0 {
+			return engine.ModelStep{Text: answer}, nil
+		}
+		step = engine.ModelStep{}
+		err = json.Unmarshal([]byte(engine.JSONText(answer)), &step)
+		if err == nil && step.Text == "" && len(step.Calls) == 0 {
+			err = errors.New("expected a nonempty text response or calls array")
+		}
+		if err == nil {
+			return step, nil
+		}
+		if attempt == 4 {
+			return engine.ModelStep{}, fmt.Errorf("invalid agy decision after four corrections: %w", err)
+		}
+		detail := err.Error()
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			detail = fmt.Sprintf("%s at byte %d", detail, syntax.Offset)
+		}
+		prompt = "Your previous response could not be parsed: " + detail + ". No tool from that batch was executed. Resend the complete intended batch as one valid JSON object, or a text decision if finished. Escape backslashes, quotes and newlines inside JSON strings."
 	}
-	var answer string
-	if err = json.Unmarshal(raw, &answer); err != nil {
-		return step, err
-	}
-	if len(tools) == 0 {
-		step.Text = answer
-		return step, nil
-	}
-	err = json.Unmarshal([]byte(engine.JSONText(answer)), &step)
-	return step, err
 }
 
 type server struct {
