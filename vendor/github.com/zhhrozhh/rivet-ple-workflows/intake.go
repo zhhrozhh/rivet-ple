@@ -55,32 +55,53 @@ func Prepare(ctx context.Context, h engine.Host, t engine.Task) (engine.Task, er
 	if !strings.HasPrefix(dir, "/tmp/rivet-intake.") || strings.ContainsAny(dir, " \t\r\n") {
 		return t, fmt.Errorf("invalid intake directory")
 	}
-	contract := fmt.Sprintf(`Your scratch directory is %s. Write brief.md (requirements, deliverables, constraints, conflicts, unknowns, next reads) and sources.json (JSON object). In sources.json record scope (where you searched and why the search covers the instruction), list roots as absolute task input directories or files, and files as an array of objects with path, status, summary, importance, reason, use, evidence. Use absolute paths for local files; use parent.zip!member or an app URI for virtual records. Status is inspected, unreadable, or excluded. Importance is high, medium, low, or unknown. For unreadable/excluded records explain the reason and use "unknown" for unsupported claims. Include every regular file under the declared roots, even if excluded. Keep scratch files outside roots. Return a concise plain-text summary of the primary deliverable and governing inputs for routing.`, dir)
-	summary, err := runner.RunDocument(ctx, docs[0], t, contract)
+	schema, err := files.ReadFile("intake.schema.json")
 	if err != nil {
+		return t, err
+	}
+	contract := fmt.Sprintf("Write %s/intake.json as one UTF-8 JSON object matching this JSON Schema. Use empty arrays for absent optional content. Include all required keys. Keep the primary deliverable in task_summary. Use absolute task-container paths for files and roots, parent.zip!member for archive members and app URIs for records. State how you searched in file_catalog.scope. Include every regular file below declared roots; explain exclusions and unreadable items. Goals and plan steps must be nonempty. Reference instruction or source locators for constraints. Mark assumptions and conflicts in open_issues. End with a short completion message. Schema:\n%s", dir, schema)
+	if _, err = runner.RunDocument(ctx, docs[0], t, contract); err != nil {
 		return t, err
 	}
 	script, err := files.ReadFile("check_intake.py")
 	if err != nil {
 		return t, err
 	}
-	check := func() (string, error) {
-		return intakeExec(ctx, h, "python3 - "+quote(dir)+"<<'RIVET_INTAKE'\n"+string(script)+"\nRIVET_INTAKE")
+	type reportCheck struct {
+		Issues              []string `json:"issues"`
+		Summary             string
+		Objectives, Targets []string
 	}
-	status, err := check()
+	check := func() (reportCheck, error) {
+		var result reportCheck
+		raw, err := intakeExec(ctx, h, "python3 - "+quote(dir)+quote(string(schema))+"<<'RIVET_INTAKE'\n"+string(script)+"\nRIVET_INTAKE")
+		if err != nil {
+			return result, err
+		}
+		err = json.Unmarshal([]byte(raw), &result)
+		return result, err
+	}
+	result, err := check()
 	if err != nil {
 		return t, err
 	}
-	if status != "OK" {
-		_, err = h.Turn(ctx, engine.Turn{Tools: true, Prompt: "Correct the intake files in " + dir + " using the original task and these coverage findings:\n" + status})
+	if len(result.Issues) > 0 {
+		_, err = h.Turn(ctx, engine.Turn{Tools: true, Prompt: "Correct intake.json. " + contract + "\nValidation findings:\n" + strings.Join(result.Issues, "\n")})
 		if err != nil {
 			return t, err
 		}
-		status, err = check()
+		result, err = check()
 		if err != nil {
 			return t, err
 		}
 	}
-	t.Instruction += "\n\nPreparation notes (derived from the task):\n" + summary + "\nRequirements brief: " + dir + "/brief.md\nSource index: " + dir + "/sources.json\nCoverage check: " + status
+	if result.Summary == "" {
+		return t, fmt.Errorf("intake.json failed schema validation: %s", strings.Join(result.Issues, "; "))
+	}
+	status := "OK"
+	if len(result.Issues) > 0 {
+		status = strings.Join(result.Issues, "; ")
+	}
+	t.Instruction += "\n\nPreparation notes (derived from the task):\n" + result.Summary + "\nObjectives: " + strings.Join(result.Objectives, "; ") + "\nDeliverables: " + strings.Join(result.Targets, "; ") + "\nRead " + dir + "/intake.json for the plan, constraints, source catalog and open issues. Coverage check: " + status
 	return t, nil
 }

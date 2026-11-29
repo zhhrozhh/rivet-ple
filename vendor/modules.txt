@@ -6,6 +6,6 @@ github.com/gorilla/websocket
 github.com/zhhrozhh/rivet-engine
 github.com/zhhrozhh/rivet-engine/gemini
 github.com/zhhrozhh/rivet-engine/workflow
-# github.com/zhhrozhh/rivet-ple-workflows v0.0.0-20261129022002-e571a3b39f62
+# github.com/zhhrozhh/rivet-ple-workflows v0.0.0-20261129022723-68caaa82ceb7
 ## explicit; go 1.19
 github.com/zhhrozhh/rivet-ple-workflows

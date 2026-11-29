@@ -1,32 +1,49 @@
 """Check the preparation handoff against the declared input roots."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 
 
-def check(directory):
-    if not (directory / "brief.md").read_text().strip():
-        yield "brief.md is empty"
-    index = json.loads((directory / "sources.json").read_text())
-    if not isinstance(index.get("scope"), str) or not index["scope"].strip():
-        yield "document the search scope, including app-only tasks"
-    roots, rows = index["roots"], index["files"]
-    if not isinstance(roots, list) or not isinstance(rows, list):
-        yield "roots and files must be arrays"
+def schema_errors(value, schema, path="$"):
+    """Evaluate the assertion keywords used in the bundled intake schema."""
+    if "const" in schema:
+        if value != schema["const"]:
+            yield f"{path}: expected {schema['const']!r}"
         return
+    kind = schema["type"]
+    types = {"object": dict, "array": list, "string": str}
+    if not isinstance(value, types[kind]):
+        yield f"{path}: expected {kind}"
+    elif kind == "object":
+        for key in schema["required"]:
+            if key not in value:
+                yield f"{path}.{key}: missing"
+        for key, item in value.items():
+            if key in schema["properties"]:
+                yield from schema_errors(item, schema["properties"][key], f"{path}.{key}")
+            elif not schema["additionalProperties"]:
+                yield f"{path}.{key}: unknown field"
+    elif kind == "array":
+        if len(value) < schema.get("minItems", 0):
+            yield f"{path}: too few entries"
+        for i, item in enumerate(value):
+            yield from schema_errors(item, schema["items"], f"{path}[{i}]")
+    elif "enum" in schema and value not in schema["enum"]:
+        yield f"{path}: expected one of {schema['enum']}"
+    elif "pattern" in schema and not re.search(schema["pattern"], value):
+        yield f"{path}: empty text"
+
+
+def coverage(directory, index):
+    roots, rows = index["roots"], index["files"]
     seen = set()
-    for i, row in enumerate(rows):
-        fields = ("path", "status", "summary", "importance", "reason", "use", "evidence")
-        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip() for k in fields):
-            yield f"row {i + 1} lacks required fields"
-            continue
+    for row in rows:
         path = row["path"]
         if path in seen:
             yield f"duplicate record: {path}"
         seen.add(path)
-        if row["status"] not in ("inspected", "unreadable", "excluded") or row["importance"] not in ("high", "medium", "low", "unknown"):
-            yield f"invalid assessment: {path}"
         if path.startswith("/") and not Path(path.split("!", 1)[0]).is_file():
             yield f"file does not exist: {path}"
     for name in roots:
@@ -50,10 +67,19 @@ def check(directory):
                     yield f"missing file: {path}"
 
 
-if __name__ == "__main__":
+def inspect(directory, schema):
     from itertools import islice
     try:
-        issues = list(islice(check(Path(sys.argv[1])), 40))
+        report = json.loads((directory / "intake.json").read_text())
+        issues = list(islice(schema_errors(report, schema), 40))
+        if issues:
+            return {"issues": issues}
+        issues = list(islice(coverage(directory, report["file_catalog"]), 40))
+        return {"issues": issues, "summary": report["task_summary"], "objectives": report["objectives"],
+                "targets": [item["target"] for item in report["deliverables"]]}
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        issues = [f"unusable intake: {exc}"]
-    print("\n".join(issues) or "OK")
+        return {"issues": [f"unusable intake: {exc}"]}
+
+
+if __name__ == "__main__":
+    print(json.dumps(inspect(Path(sys.argv[1]), json.loads(sys.argv[2]))))

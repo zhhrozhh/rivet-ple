@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import os
+import runpy
 from pathlib import Path
 import sys
 import tempfile
@@ -37,11 +38,16 @@ def model_step(n, body):
         source = {"path":"/work/source.txt","summary":"engineering input","status":"inspected",
                   "importance":"high","reason":"task source","use":"deliverable","evidence":"line 1"}
         index = {"scope":"listed /work", "roots":["/work"], "files":[source]}
-        return [call("write_file", {"path":scratch+"/brief.md","content":"Deliver hello.txt"},16),
-                call("write_file", {"path":scratch+"/sources.json","content":json.dumps(index)},17),
+        source["role"] = "input"
+        report = {"schema_version":"1.0", "task_summary":"Use the indexed engineering input.",
+                  "objectives":["Write hello.txt"],"deliverables":[{"target":"hello.txt","format":"text",
+                  "acceptance_checks":["contains hello"]}], "constraints":[], "notes":[], "open_issues":[],
+                  "task_plan":[{"action":"Write file","inputs":["/work/source.txt"],"expected_result":"hello.txt"}],
+                  "file_catalog":index}
+        return [call("write_file", {"path":scratch+"/intake.json","content":json.dumps(report)},17),
                 call("workflow_finish", {"summary":"inputs indexed"},18)]
     if n == 6:
-        return [{"text":"Use the indexed engineering input."}]
+        return [{"text":"Intake completed."}]
     n -= 6
     if n == 1:
         assert "tools" not in body and "indexed engineering input" in str(parts) and "Coverage check: OK" in str(parts)
@@ -50,7 +56,7 @@ def model_step(n, body):
     assert {"shell", "write_file", "read_file", "edit_file", "find_app_tools", "call_app_tool",
             "workflow_proceed", "workflow_finish"} == names
     if n == 2:
-        assert "sources.json" in str(parts)
+        assert "intake.json" in str(parts)
         return [dict(call("write_file", {"path": "hello.txt", "content": "hello"}, 1),
                      thoughtSignature="c2ln"), call("find_app_tools", {"query": "lookup"}, 2)]
     assert any(p.get("thoughtSignature") == "c2ln" for turn in history for p in turn["parts"])
@@ -148,10 +154,23 @@ async def test(binary, interpreter):
                         fields = {"size":17,"content_b64":base64.b64encode(b"engineering input").decode()}
                     elif kind == "write_file" and m["path"].startswith("/tmp/rivet-intake.fixture/"):
                         actions.append(Path(m["path"]).name)
-                        fields = {"size":len(base64.b64decode(m["content_b64"]))}
+                        intake_bytes = base64.b64decode(m["content_b64"])
+                        fields = {"size":len(intake_bytes)}
                     elif kind == "exec" and "RIVET_INTAKE" in m["command"]:
-                        assert actions == ["brief.md","sources.json"]
-                        fields = {"exit_code":0,"output":"OK"}
+                        assert actions == ["intake.json"]
+                        pkg = ROOT / "vendor/github.com/zhhrozhh/rivet-ple-workflows"
+                        schema = json.loads((pkg/"intake.schema.json").read_text())
+                        with tempfile.TemporaryDirectory() as td:
+                            scratch = Path(td)/"scratch"
+                            scratch.mkdir()
+                            project = Path(td)/"work"
+                            project.mkdir()
+                            (project/"source.txt").write_text("engineering input")
+                            (scratch/"intake.json").write_text(intake_bytes.decode().replace("/work",str(project)))
+                            inspect = runpy.run_path(str(pkg/"check_intake.py"))["inspect"]
+                            result = inspect(scratch, schema)
+                            assert result["issues"] == [], result
+                            fields = {"exit_code":0,"output":json.dumps(result)}
                     elif kind == "write_file":
                         assert m["path"] == "/work/hello.txt" and base64.b64decode(m["content_b64"]) == b"hello"
                         actions.append("write")
@@ -161,7 +180,7 @@ async def test(binary, interpreter):
                         actions.append("validate")
                         fields = {"output":"[]","exit_code":0}
                     await ws.send(json.dumps({"type":"result","id":m["id"],"ok":True,**fields}))
-                assert count == usage == 13 and actions == ["brief.md","sources.json","write","app","validate"]
+                assert count == usage == 13 and actions == ["intake.json","write","app","validate"]
         finally:
             p.terminate()
             await p.wait()
