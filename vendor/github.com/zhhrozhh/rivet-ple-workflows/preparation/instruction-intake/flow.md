@@ -23,3 +23,21 @@ Turn the original instruction and its supporting material into an evidence-backe
 ## Appendix
 
 Use exact document paths and concrete locators (page, clause, sheet/range, layer, entity, archive member or app record ID). A filename alone is insufficient evidence for an inspected source. For a template describe the fields, units or layers to preserve. For obsolete material explain what can go wrong if it is used. When there are no input files, an empty index is valid; document which task locations or applications you checked.
+
+### Required output — `intake.json`
+
+Write one UTF-8 JSON object with the following top-level fields. Keep every key; use an empty array for an empty optional collection.
+
+| Field | What to record |
+|---|---|
+| `schema_version` | The literal string `"1.0"`. |
+| `task_summary` | A concise description of the task and its primary deliverable for routing. |
+| `objectives` | A nonempty list of outcomes to achieve. |
+| `deliverables` | For each output, give its `target`, `format`, and testable `acceptance_checks`. |
+| `constraints` | Pair each `requirement` with its `source`, including a clause or locator where available. |
+| `task_plan` | An ordered, nonempty list. Give the `action`, `inputs`, and `expected_result` for each step. |
+| `file_catalog` | Explain the search `scope`, list the absolute input `roots`, and include one entry per file in `files`. For each entry record `path`, `status`, `role`, `summary`, `importance`, `reason`, `use`, and `evidence`. |
+| `open_issues` | For each conflict, unknown or assumption, give its `kind`, the `issue`, its `evidence`, and the `next_action` that could resolve it. |
+| `notes` | Additional handoff observations. |
+
+See the [JSON Schema](../../intake.schema.json) for accepted values and a [complete example](../../intake.example.json) for how to record evidence and intended use.

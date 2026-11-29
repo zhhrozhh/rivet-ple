@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0",
+  "task_summary": "核对设备台账与现场记录，交付一份标明差异和来源的核对表。",
+  "objectives": [
+    "找出缺失设备和编号不一致的记录，使每项差异可追溯。"
+  ],
+  "deliverables": [
+    {
+      "target": "output/reconciliation.xlsx",
+      "format": "XLSX",
+      "acceptance_checks": [
+        "每项差异包含设备编号、差异类型及两份来源记录的位置。"
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "requirement": "保留原始设备编号，包括前导零。",
+      "source": "instruction.md，编号格式要求"
+    }
+  ],
+  "task_plan": [
+    {
+      "action": "按设备编号核对两份清单，复核差异并导出工作簿。",
+      "inputs": [
+        "/work/project/register.csv",
+        "/work/project/survey.csv"
+      ],
+      "expected_result": "逐行可追溯的差异表。"
+    }
+  ],
+  "file_catalog": {
+    "scope": "递归检查题目指定的 /work/project，发现两份 CSV。",
+    "roots": [
+      "/work/project"
+    ],
+    "files": [
+      {
+        "path": "/work/project/register.csv",
+        "status": "inspected",
+        "role": "input",
+        "summary": "登记的设备编号和位置。",
+        "importance": "high",
+        "reason": "提供核对基准。",
+        "use": "建立基准台账。",
+        "evidence": "表头 asset_id、location"
+      },
+      {
+        "path": "/work/project/survey.csv",
+        "status": "inspected",
+        "role": "input",
+        "summary": "现场观察到的设备编号及房间。",
+        "importance": "high",
+        "reason": "提供现场实况。",
+        "use": "与台账逐项比对。",
+        "evidence": "表头 observed_id、room"
+      }
+    ]
+  },
+  "open_issues": [],
+  "notes": []
+}
