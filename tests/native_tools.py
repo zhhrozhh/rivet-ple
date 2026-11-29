@@ -19,17 +19,41 @@ def call(name, args, number):
 def model_step(n, body):
     history = body["contents"]
     parts = history[-1]["parts"]
+    # Preparation runs before the tool-free router. Make the fixture inspect an
+    # input, write both handoff files and advance the real workflow controls.
+    scratch = "/tmp/rivet-intake.fixture"
     if n == 1:
-        assert "tools" not in body
+        assert "evidence-backed brief" in str(parts)
+        return [call("workflow_proceed", {"to_step":"1"}, 11)]
+    if n == 2:
+        return [call("shell", {"command":"ls /work"}, 12),
+                call("workflow_proceed", {"to_step":"2"}, 13)]
+    if n == 3:
+        return [call("read_file", {"path":"/work/source.txt"}, 14)]
+    if n == 4:
+        assert "engineering input" in str(parts)
+        return [call("workflow_proceed", {"to_step":"3"}, 15)]
+    if n == 5:
+        source = {"path":"/work/source.txt","summary":"engineering input","status":"inspected",
+                  "importance":"high","reason":"task source","use":"deliverable","evidence":"line 1"}
+        index = {"scope":"listed /work", "roots":["/work"], "files":[source]}
+        return [call("write_file", {"path":scratch+"/brief.md","content":"Deliver hello.txt"},16),
+                call("write_file", {"path":scratch+"/sources.json","content":json.dumps(index)},17),
+                call("workflow_finish", {"summary":"inputs indexed"},18)]
+    if n == 6:
+        return [{"text":"Use the indexed engineering input."}]
+    n -= 6
+    if n == 1:
+        assert "tools" not in body and "indexed engineering input" in str(parts) and "Coverage check: OK" in str(parts)
         return [{"text": '{"workflow":"general"}'}]
     names = {t["name"] for t in body["tools"][0]["functionDeclarations"]}
     assert {"shell", "write_file", "read_file", "edit_file", "find_app_tools", "call_app_tool",
             "workflow_proceed", "workflow_finish"} == names
     if n == 2:
-        assert len(history) == 1
+        assert "sources.json" in str(parts)
         return [dict(call("write_file", {"path": "hello.txt", "content": "hello"}, 1),
                      thoughtSignature="c2ln"), call("find_app_tools", {"query": "lookup"}, 2)]
-    assert history[1]["parts"][0]["thoughtSignature"] == "c2ln"
+    assert any(p.get("thoughtSignature") == "c2ln" for turn in history for p in turn["parts"])
     responses = [p["functionResponse"] for p in parts]
     if n == 3:
         assert [r["id"] for r in responses] == ["1", "2"]
@@ -115,6 +139,19 @@ async def test(binary, interpreter):
                             actions.append("app")
                         data = json.dumps({"jsonrpc":"2.0","id":rpc.get("id"),"result":result}).encode()
                         fields = {"status":200,"headers":{},"body_b64":base64.b64encode(data).decode()}
+                    elif kind == "exec" and m["command"].startswith("mktemp -d /tmp/rivet-intake."):
+                        fields = {"exit_code":0,"output":"/tmp/rivet-intake.fixture"}
+                    elif kind == "exec" and m["command"] == "ls /work":
+                        fields = {"exit_code":0,"output":"source.txt"}
+                    elif kind == "read_file":
+                        assert m["path"] == "/work/source.txt"
+                        fields = {"size":17,"content_b64":base64.b64encode(b"engineering input").decode()}
+                    elif kind == "write_file" and m["path"].startswith("/tmp/rivet-intake.fixture/"):
+                        actions.append(Path(m["path"]).name)
+                        fields = {"size":len(base64.b64decode(m["content_b64"]))}
+                    elif kind == "exec" and "RIVET_INTAKE" in m["command"]:
+                        assert actions == ["brief.md","sources.json"]
+                        fields = {"exit_code":0,"output":"OK"}
                     elif kind == "write_file":
                         assert m["path"] == "/work/hello.txt" and base64.b64decode(m["content_b64"]) == b"hello"
                         actions.append("write")
@@ -124,7 +161,7 @@ async def test(binary, interpreter):
                         actions.append("validate")
                         fields = {"output":"[]","exit_code":0}
                     await ws.send(json.dumps({"type":"result","id":m["id"],"ok":True,**fields}))
-                assert count == usage == 7 and actions == ["write","app","validate"]
+                assert count == usage == 13 and actions == ["brief.md","sources.json","write","app","validate"]
         finally:
             p.terminate()
             await p.wait()

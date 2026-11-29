@@ -244,7 +244,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			loop.Model = client.Step
 		}
-		return s.registry.Run(ctx, &loop, t)
+		prepared, err := workflows.Prepare(ctx, &loop, t)
+		if err != nil {
+			return "", fmt.Errorf("instruction intake: %w", err)
+		}
+		return s.registry.Run(ctx, &loop, prepared)
 	}
 	answer, err := run()
 	if ctx.Err() != nil {

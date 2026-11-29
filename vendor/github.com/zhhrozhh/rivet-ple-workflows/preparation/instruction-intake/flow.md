@@ -1,0 +1,25 @@
+---
+name: instruction-intake
+tags: [intake, requirements, source-inventory]
+---
+
+## Description
+
+Turn the original instruction and its supporting material into an evidence-backed brief and source index for the engineer who will do the work.
+
+## Procedure
+
+0. Read the whole instruction and any document it says to read first. Extract the requested outcome, deliverable names/paths/formats, hard limits, units, acceptance checks, deadlines and unresolved questions. Identify the task workspace, named directories and available project applications. Keep quoted requirements distinct from your interpretation.
+1. Recursively list the supplied project directories, including templates, archives and prior revisions. Follow document references to other supplied paths. List archive members and relevant app records where applicable. Use the assigned scratch directory for notes. Keep exact paths, file names, revisions and relative locations. Do not look in evaluator, verifier, credential or host system directories.
+2. Inspect each potentially relevant file with a reader appropriate to its format. Look at document titles, sections and pages; workbook sheets and headers; drawing units, layers and extents; model metadata; dataset fields, units and representative records. Batch similar reads. Record what each file actually contains and precisely where the evidence came from. For every relevant file assign importance, explain why, and name the decision, calculation, check or deliverable it informs. Distinguish governing sources, inputs, reference material, templates, superseded files and other-project material. Record conflicting versions and the evidence for precedence. Mark unreadable or ambiguous files explicitly.
+3. [final] Write the source index and compact brief in the assigned scratch directory. Compare the index against the recursive listing, documenting exclusions and remaining gaps. Order the next reads by dependency and importance. Finish with the requested routing summary.
+
+## Rule
+
+- 0 -> 1
+- 1 -> 2
+- 2 -> 3
+
+## Appendix
+
+Use exact document paths and concrete locators (page, clause, sheet/range, layer, entity, archive member or app record ID). A filename alone is insufficient evidence for an inspected source. For a template describe the fields, units or layers to preserve. For obsolete material explain what can go wrong if it is used. When there are no input files, an empty index is valid; document which task locations or applications you checked.

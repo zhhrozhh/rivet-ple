@@ -12,7 +12,7 @@ import (
 	"github.com/zhhrozhh/rivet-engine/workflow"
 )
 
-//go:embed workflows validate_delivery.py
+//go:embed workflows preparation validate_delivery.py check_intake.py
 var files embed.FS
 
 func Register(r *engine.Registry) error {
@@ -30,9 +30,7 @@ func Register(r *engine.Registry) error {
 			description += " (" + strings.Join(doc.Tags, ", ") + ")"
 		}
 		err = r.Register(engine.Workflow{Name: doc.Name, Description: description, MetadataHint: "Include explicit output paths in metadata.paths.", Run: func(ctx context.Context, h engine.Host, t engine.Task, s engine.Selection) (string, error) {
-			runner, ok := h.(interface {
-				RunDocument(context.Context, *workflow.Workflow, engine.Task, string) (string, error)
-			})
+			runner, ok := h.(documentRunner)
 			if !ok {
 				return "", fmt.Errorf("host lacks workflow runtime")
 			}
