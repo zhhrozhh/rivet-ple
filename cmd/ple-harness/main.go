@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -326,59 +325,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return client.Step, nil
 			}
 		}
-		makeSession := func(ctx context.Context, stage string) (engine.Step, error) {
-			step, e := providerSession(ctx, stage)
-			if e != nil {
-				return nil, e
-			}
-			return archive.wrap(stage, step)
-		}
-		newSession := func(ctx context.Context, stage string) error {
-			step, err := makeSession(ctx, stage)
-			loop.Model = step
-			return err
-		}
-		if err := newSession(ctx, "intake"); err != nil {
-			return "", err
-		}
-		prepared, dir, err := workflows.PlanExecution(ctx, &loop, t)
-		if err != nil {
-			return "", fmt.Errorf("instruction intake: %w", err)
-		}
-		if err := newSession(ctx, "task_review"); err != nil {
-			return "", err
-		}
-		_, err = workflows.ReviewTaskPlan(ctx, &loop, t, dir)
-		if err != nil {
-			return "", fmt.Errorf("task review: %w", err)
-		}
-		if err := newSession(ctx, "task_finalize"); err != nil {
-			return "", err
-		}
-		finalPlan, err := workflows.FinalizeTaskPlan(ctx, &loop, t, dir)
-		if err != nil {
-			return "", fmt.Errorf("task finalization: %w", err)
-		}
-		limit := 4
-		if v := os.Getenv("RIVET_MAX_PARALLEL"); v != "" {
-			limit, err = strconv.Atoi(v)
-			if err != nil || limit < 1 {
-				return "", fmt.Errorf("invalid RIVET_MAX_PARALLEL")
-			}
-		}
-		read := func(path string) (json.RawMessage, error) {
-			args, _ := json.Marshal(map[string]string{"path": path})
-			return h.Call(ctx, "read_json", args)
-		}
-		plan, err := read(finalPlan)
+		step, err := providerSession(ctx, "single-session")
 		if err != nil {
 			return "", err
 		}
-		intake, err := read(dir + "/intake.json")
+		loop.Model, err = archive.wrap("single-session", step)
 		if err != nil {
 			return "", err
 		}
-		return workflows.DispatchReady(ctx, plan, intake, prepared, dir, &loop, makeSession, limit)
+		return workflows.RunSingleSession(ctx, &loop, t)
 
 	}
 	answer, err := run()

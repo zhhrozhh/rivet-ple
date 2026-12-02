@@ -8,6 +8,6 @@ github.com/zhhrozhh/rivet-engine/claudecli
 github.com/zhhrozhh/rivet-engine/dispatch
 github.com/zhhrozhh/rivet-engine/gemini
 github.com/zhhrozhh/rivet-engine/workflow
-# github.com/zhhrozhh/rivet-ple-workflows v0.0.0-20261202103745-594c967286f4
+# github.com/zhhrozhh/rivet-ple-workflows v0.0.0-20261202104109-b30d4515066b
 ## explicit; go 1.19
 github.com/zhhrozhh/rivet-ple-workflows
