@@ -12,7 +12,7 @@ import (
 	"github.com/zhhrozhh/rivet-engine/workflow"
 )
 
-//go:embed workflows preparation validate_delivery.py check_intake.py intake.schema.json
+//go:embed workflows preparation postrun validate_delivery.py check_intake.py intake.schema.json task_plan.py task_plan.schema.json task_review.py task_review.schema.json finalize.py final_task_plan.schema.json context_view.py final_batches.py acceptance.py acceptance_plan.schema.json citations.py
 var files embed.FS
 
 func Register(r *engine.Registry) error {
@@ -34,7 +34,19 @@ func Register(r *engine.Registry) error {
 			if !ok {
 				return "", fmt.Errorf("host lacks workflow runtime")
 			}
-			answer, err := runner.RunDocument(ctx, doc, t, handoff)
+			selected := doc
+			guide := handoff
+			var policy reviewPolicy
+			if doc.Name == "project-review" {
+				var e error
+				policy, e = loadReviewPolicy()
+				if e != nil {
+					return "", e
+				}
+				selected = policy.document(doc)
+				guide += "\n" + policy.summary
+			}
+			answer, err := runner.RunDocument(ctx, selected, t, guide)
 			if err != nil {
 				return "", err
 			}
@@ -44,6 +56,11 @@ func Register(r *engine.Registry) error {
 					return "", err
 				}
 				if transition.Next == nil {
+					if doc.Name == "project-review" {
+						if e := policy.reflect(ctx, h, transition.Final, -1); e != nil {
+							return "", e
+						}
+					}
 					return transition.Final, nil
 				}
 				answer, err = h.Turn(ctx, *transition.Next)

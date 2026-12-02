@@ -1,0 +1,350 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "1.2"
+      ]
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "title": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "goal": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "worker": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "milestone": {
+            "type": "string",
+            "enum": [
+              "baseline",
+              "refinement"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]*$"
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]*$"
+            }
+          },
+          "apps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*$"
+                },
+                "filename": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "format": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "contract": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "delivers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "filename",
+                "format",
+                "contract",
+                "delivers"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "output": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*$"
+                },
+                "method": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "basis": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "pass_condition": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "rule": {
+                  "type": "object",
+                  "properties": {
+                    "applies_to": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "stated_requirement": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "relation": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "boundary_example": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "basis_kind": {
+                      "type": "string",
+                      "enum": [
+                        "stated",
+                        "derived",
+                        "unresolved"
+                      ]
+                    },
+                    "assumptions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    },
+                    "reference_indices": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
+                      "minItems": 1
+                    },
+                    "operation": {
+                      "type": "string",
+                      "enum": [
+                        "interval_count",
+                        "other"
+                      ]
+                    },
+                    "boundary_reference_indices": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      }
+                    },
+                    "predicates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "pointer",
+                          "operator",
+                          "expected_json"
+                        ],
+                        "properties": {
+                          "pointer": {
+                            "type": "string"
+                          },
+                          "operator": {
+                            "type": "string",
+                            "enum": [
+                              "type",
+                              "equals",
+                              "equals_artifact",
+                              "at_most",
+                              "at_least",
+                              "count",
+                              "unique"
+                            ]
+                          },
+                          "expected_json": {
+                            "type": "string",
+                            "pattern": "\\S"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "applies_to",
+                    "unit",
+                    "stated_requirement",
+                    "relation",
+                    "boundary_example",
+                    "basis_kind",
+                    "assumptions",
+                    "reference_indices",
+                    "operation"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "output",
+                "method",
+                "basis",
+                "pass_condition",
+                "rule"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "candidate_policy": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "output": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "output"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "minimize",
+                        "maximize",
+                        "guard_min",
+                        "guard_max",
+                        "observe"
+                      ]
+                    },
+                    "output": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "pointer": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "unit",
+                    "role",
+                    "output",
+                    "pointer"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "files",
+              "metrics"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "goal",
+          "worker",
+          "milestone",
+          "sources",
+          "inputs",
+          "after",
+          "apps",
+          "requirements",
+          "outputs",
+          "checks"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "tasks"
+  ],
+  "additionalProperties": false
+}

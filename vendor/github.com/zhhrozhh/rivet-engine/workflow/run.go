@@ -104,3 +104,5 @@ func (r *Run) auto(ctx context.Context, a *AutoSpec) (string, error) {
 	}
 	return a.Default, nil
 }
+
+func (r *Run) Current() string { return r.current }

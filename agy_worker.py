@@ -20,25 +20,40 @@ class TaskRunner:
         self.home = home
         self.conversation = None
         self.turn_number = 0
+        self.previous_usage = {}
+        self.model = os.environ["AGY_MODEL"]
+        self.effort = None
+        self.stage = "solve"
 
     async def turn(self, prompt, *, agent="task-agent", reserve=30, max_seconds=None):
         started = time.monotonic()
         self.turn_number += 1
         stream = self.home / f"turn-{self.turn_number}.jsonl"
         args, standard_input = agy.prompt_input(prompt)
-        argv = [self.agy_path, *args, "--agent", agent, "--model", os.environ["AGY_MODEL"],
+        model = self.model
+        if self.effort and model.startswith("gemini-4-neon-"):
+            model = "gemini-4-neon-" + self.effort
+        argv = [self.agy_path, *args, "--agent", agent, "--model", model,
                 "--output-format", "stream-json", "--dangerously-skip-permissions"]
+        if self.effort:
+            argv.extend(("--effort", self.effort))
         if agent == "task-agent" and self.conversation:
             argv.extend(("--conversation", self.conversation))
         if max_seconds is not None:
             argv.extend(("--print-timeout", f"{max_seconds}s"))
+        first_event = None
+        last_event = None
         with stream.open("wb") as events:
             async def capture(line):
+                nonlocal first_event, last_event
+                last_event = time.monotonic() - started
+                if first_event is None:
+                    first_event = last_event
                 events.write(line + b"\n")
 
             result = await taskbridge.run_process(
                 argv, self.session, cwd=str(self.home / "workspace"),
-                env=self.relay.env({**os.environ, "HOME": str(self.home),
+                env=self.relay.env({**os.environ, **getattr(self,"turn_env",{}), "HOME": str(self.home),
                                     "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}),
                 stdin=standard_input, on_line=capture, stop_before_sec=reserve,
                 log_prefix="agy: ",
@@ -48,15 +63,21 @@ class TaskRunner:
             self.conversation = report["conversation"] or self.conversation
         usage = report["usage"]
         if usage:
-            cached = usage.get("cache_read_tokens", 0)
+            key = (agent, report["conversation"] or self.conversation or str(self.turn_number))
+            previous = self.previous_usage.get(key, {})
+            if usage.get("total_tokens", 0) < previous.get("total_tokens", 0):
+                previous = {}
+            delta = {k: max(0, v - previous.get(k, 0)) for k, v in usage.items() if isinstance(v, int)}
+            self.previous_usage[key] = usage
+            cached = delta.get("cache_read_tokens", 0)
             await self.session.usage(
-                os.environ["MODEL_NAME"], usage.get("input_tokens", 0) + cached,
-                usage.get("output_tokens", 0), cached,
+                model, delta.get("input_tokens", 0) + cached,
+                delta.get("output_tokens", 0), cached,
             )
         await self.session.log(json.dumps({
-            "turn": self.turn_number, "agent": agent, "status": report["status"],
+            "stage": self.stage, "model": model, "effort": self.effort, "turn": self.turn_number, "agent": agent, "status": report["status"],
             "exit_code": result.code, "seconds": round(time.monotonic() - started, 2),
-            "usage": usage, "tools": dict(report["tools"]),
+            "prompt_bytes": len(prompt.encode()), "first_event_seconds": first_event, "last_event_seconds": last_event, "usage_delta": delta if usage else {}, "usage": usage, "tools": dict(report["tools"]),
         }))
         return agy.final_message([report])
 
@@ -77,7 +98,7 @@ async def main():
         lambda: asyncio.StreamReaderProtocol(stream), sys.stdin.buffer
     )
     session = taskbridge.Session(Transport(), json.loads(await stream.readline()))
-    if os.environ.get("RIVET_SUBSCRIPTION") == "1":
+    if os.environ.get("RIVET_SUBSCRIPTION") == "1" and os.environ.get("RIVET_LOCAL_PROVIDER") != "claude-cli":
         agy_path = shutil.which("agy")
         if not agy_path:
             raise RuntimeError("agy executable missing")
@@ -123,7 +144,7 @@ async def main():
                             "type": "object", "properties": {k: {"type": v} for k, v in props.items()},
                             "required": list(props) if name == "call_app_tool" else [],
                         }})
-                if os.environ.get("RIVET_SUBSCRIPTION") == "1":
+                if os.environ.get("RIVET_SUBSCRIPTION") == "1" and os.environ.get("RIVET_LOCAL_PROVIDER") != "claude-cli":
                     config = home / ".gemini" / "config"
                     (config / "agents").mkdir(parents=True)
                     (config / "mcp_config.json").write_text('{"mcpServers":{}}')
@@ -136,19 +157,47 @@ async def main():
                     settings.parent.mkdir()
                     settings.write_text(json.dumps(agy.SETTINGS))
                     (home / "workspace").mkdir()
-                    runner = TaskRunner(session, relay, home, agy_path)
-                while req := await requests.get():
+                    runners = {}
+                async def handle(req):
                     try:
                         args = req["args"]
                         if req["op"] == "catalog":
                             value = [{"name": t["name"], "description": t["description"],
                                       "parametersJsonSchema": t["inputSchema"]} for t in catalog]
+                        elif req["op"] == "prepare_views":
+                            from visual_review import prepare_views
+                            value = await prepare_views(session, args["path"], args["directory"])
+                        elif req["op"] == "read_json":
+                            value = json.loads(await session.read_file(args["path"]))
+                        elif req["op"] == "new_session":
+                            workspace = Path(tempfile.mkdtemp(dir=home))
+                            shutil.copytree(home / ".gemini", workspace / ".gemini")
+                            (workspace / "workspace").mkdir()
+                            runner = TaskRunner(session, relay, workspace, agy_path)
+                            runners[args.get("session", "default")] = runner
+                            runner.stage = args["stage"]
+                            if runner.stage in ("intake", "planning", "task_review", "task_finalize", "task_acceptance"):
+                                runner.model = "gemini-4-neon-xhigh"
+                                runner.effort = "xhigh"
+                            else:
+                                runner.model = os.environ.get("RIVET_AGY_SOLVE_MODEL", os.environ["AGY_MODEL"])
+                                runner.effort = os.environ.get("RIVET_AGY_SOLVE_EFFORT")
+                            runner.default_effort = runner.effort
+                            await session.log("Starting agy stage " + runner.stage + " with " + runner.model)
+                            value = {}
                         elif req["op"] == "model":
+                            runner = runners[args.get("session", "default")]
+                            runner.effort = args.get("effort") or runner.default_effort
                             if args.get("require_resume"):
                                 if not runner.conversation:
                                     raise ValueError("Cannot correct the response without its agy conversation ID")
                                 await session.log("Retrying malformed tool batch in the same agy conversation")
-                            value = await runner.turn(args["prompt"], agent=args["agent"], reserve=0)
+                            images = args.get("images")
+                            if images:
+                                from preview_mcp import with_images
+                                value = await with_images(runner, args["prompt"], images)
+                            else:
+                                value = await runner.turn(args["prompt"], agent=args["agent"], reserve=0)
                         elif req["op"] == "tool":
                             name, params = args["name"], args.get("args") or {}
                             if name in task_mcp.HANDLERS:
@@ -157,7 +206,7 @@ async def main():
                                 query = params.get("query", "").casefold()
                                 offset = max(0, params.get("offset", 0))
                                 matches = [{"server": server, **tool} for server, (_, tools) in apps.items()
-                                           for tool in tools.values() if query in
+                                           for tool in tools.values() if ("allowed_servers" not in params or server in params["allowed_servers"]) and query in
                                            (server + " " + tool["name"] + " " + tool.get("description", "")).casefold()]
                                 value = {"tools": matches[offset:offset+10], "total": len(matches)}
                             elif name == "call_app_tool":
@@ -173,9 +222,23 @@ async def main():
                             value = await session.exec(**req["args"])
                         else:
                             raise ValueError("unknown host operation")
-                        emit({"value": value})
+                        emit({"id": req.get("id"), "value": value})
                     except Exception as exc:
-                        emit({"error": str(exc)})
+                        emit({"id": req.get("id"), "error": str(exc)})
+
+                pending = set()
+                try:
+                    while req := await requests.get():
+                        if req["op"] == "model":
+                            work = asyncio.create_task(handle(req))
+                            pending.add(work)
+                            work.add_done_callback(pending.discard)
+                        else:
+                            await handle(req)
+                finally:
+                    for work in pending:
+                        work.cancel()
+                    await asyncio.gather(*pending, return_exceptions=True)
     finally:
         reader.cancel()
 

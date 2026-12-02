@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "task_summary": "核对设备台账与现场记录，交付一份标明差异和来源的核对表。",
   "objectives": [
     "找出缺失设备和编号不一致的记录，使每项差异可追溯。"
@@ -58,5 +58,42 @@
     ]
   },
   "open_issues": [],
-  "notes": []
+  "notes": [],
+  "references": [
+    {
+      "claims": [
+        "/task_summary",
+        "/objectives/0",
+        "/deliverables/0",
+        "/task_plan/0"
+      ],
+      "source": "instruction.md",
+      "locator": "line:1",
+      "quote": "核对设备台账与现场记录"
+    },
+    {
+      "claims": [
+        "/constraints/0"
+      ],
+      "source": "instruction.md",
+      "locator": "line:2",
+      "quote": "保留原始设备编号，包括前导零。"
+    },
+    {
+      "claims": [
+        "/file_catalog/files/0/summary"
+      ],
+      "source": "/work/project/register.csv",
+      "locator": "line:1",
+      "quote": "asset_id,location"
+    },
+    {
+      "claims": [
+        "/file_catalog/files/1/summary"
+      ],
+      "source": "/work/project/survey.csv",
+      "locator": "line:1",
+      "quote": "observed_id,room"
+    }
+  ]
 }

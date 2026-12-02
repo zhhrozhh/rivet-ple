@@ -30,7 +30,7 @@ The tool writes one UTF-8 JSON file from the following arguments. Keep every key
 
 | Field | What to record |
 |---|---|
-| `schema_version` | The literal string `"1.0"`. |
+| `schema_version` | The literal string `"1.1"`. |
 | `task_summary` | A concise description of the task and its primary deliverable for routing. |
 | `objectives` | A nonempty list of outcomes to achieve. |
 | `deliverables` | For each output, give its `target`, `format`, and testable `acceptance_checks`. |
@@ -38,6 +38,12 @@ The tool writes one UTF-8 JSON file from the following arguments. Keep every key
 | `task_plan` | An ordered, nonempty list. Give the `action`, `inputs`, and `expected_result` for each step. |
 | `file_catalog` | Explain the search `scope`, list the absolute input `roots`, and include one entry per file in `files`. For each entry record `path`, `status`, `role`, `summary`, `importance`, `reason`, `use`, and `evidence`. |
 | `open_issues` | For each conflict, unknown or assumption, give its `kind`, the `issue`, its `evidence`, and the `next_action` that could resolve it. |
+| `references` | Link every summary, objective, deliverable (including acceptance), constraint, proposed step, inspected file summary, issue and note to one or more original passages. |
 | `notes` | Additional handoff observations. |
 
 See the [JSON Schema](../../intake.schema.json) for accepted values and a [complete example](../../intake.example.json) for how to record evidence and intended use.
+
+
+Each reference has `claims` (JSON Pointers), `source`, `locator` and `quote`. Use /task_summary, /objectives/0, /constraints/0, /deliverables/0, /task_plan/0, /open_issues/0, /notes/0, or /file_catalog/files/0/summary. One passage can support multiple claims; cite multiple passages for compound claims. Quote a short contiguous excerpt verbatim, preserving numbers, units, conditions, scope and exceptions. Give separate evidence for separate premises. Label derived decisions and unresolved boundary conditions explicitly. For an assumption cite the closest governing language and record exactly what it leaves open.
+
+Use source `instruction.md` for the original user message or an exact file_catalog path for a project source. Locators are one-based. For text use `line:10-12`; for PDFs use `page:2` and a unique quote, or `page:2/line:8-10` in PyMuPDF sorted text. For DOCX use `paragraph:7` counting body paragraphs in document order, including tables. For workbooks use `Sheet Name!B4:C5` (cell values separated by whitespace). For a scan, diagram or binary without extractable words cite a textual legend, transmittal, companion source or instruction and explicitly flag what requires visual/manual verification. Do not invent text or cite your own paraphrase.

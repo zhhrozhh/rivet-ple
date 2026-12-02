@@ -78,6 +78,12 @@ func (c *Client) Step(ctx context.Context, prompt string, tools []engine.Tool, r
 	}
 	contents := append(history, user)
 	body := map[string]interface{}{"contents": contents}
+	if level := engine.ThinkingLevel(ctx); level != "" && (strings.Contains(c.Model, "gemini-3") || strings.Contains(c.Model, "gemini-4")) {
+		if level == "xhigh" {
+			level = "high"
+		}
+		body["generationConfig"] = map[string]interface{}{"thinkingConfig": map[string]string{"thinkingLevel": strings.ToUpper(level)}}
+	}
 	if len(tools) > 0 {
 		body["tools"] = []interface{}{map[string]interface{}{"functionDeclarations": tools}}
 	}

@@ -35,7 +35,7 @@ def schema_errors(value, schema, path="$"):
     elif "enum" in schema and value not in schema["enum"]:
         yield f"{path}: expected one of {schema['enum']}"
     elif "pattern" in schema and not re.search(schema["pattern"], value):
-        yield f"{path}: empty text"
+        yield f"{path}: expected pattern {schema['pattern']}"
 
 
 def coverage(directory, index):
@@ -69,16 +69,18 @@ def coverage(directory, index):
                     yield f"missing file: {path}"
 
 
-def save_encoded(directory, schema, encoded):
+def save_encoded(directory, schema, encoded, name="intake.json", prepare=None):
     from itertools import islice
     try:
         report = json.loads(base64.b64decode(encoded, validate=True))
         issues = list(islice(schema_errors(report, schema), 40))
-        if not issues:
+        if not issues and prepare is None:
             issues = list(islice(coverage(directory, report["file_catalog"]), 40))
         if issues:
             return {"ok": False, "issues": issues}
-        output = directory / "intake.json"
+        if prepare is not None:
+            report = prepare(report)
+        output = directory / name
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as tmp:
             try:
                 json.dump(report, tmp, ensure_ascii=False, indent=2)

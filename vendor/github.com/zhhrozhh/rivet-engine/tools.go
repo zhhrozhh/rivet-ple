@@ -31,9 +31,11 @@ type ModelStep struct {
 // Providers own wire-format conversation history, including opaque model signatures.
 type Step func(context.Context, string, []Tool, []Result) (ModelStep, error)
 type ToolLoop struct {
-	Model   Step
-	Catalog []Tool
-	Execute func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	BeforeFinish func() error
+	StepContext  StepContextFunc
+	Model        Step
+	Catalog      []Tool
+	Execute      func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 }
 
 func (l *ToolLoop) Call(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {

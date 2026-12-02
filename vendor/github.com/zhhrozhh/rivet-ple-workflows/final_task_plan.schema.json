@@ -1,0 +1,134 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "1.0"
+      ]
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "partial",
+              "unsubstantiated",
+              "false_positive",
+              "out_of_scope"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "major",
+              "minor",
+              "none",
+              "unknown"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "fix",
+              "retain",
+              "defer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "locator": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "observation": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source",
+                "locator",
+                "observation"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "retest": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "issue_id",
+          "verdict",
+          "severity",
+          "action",
+          "reason",
+          "evidence",
+          "retest"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "issue_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "value_json": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "issue_ids",
+          "path",
+          "value_json"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "decisions",
+    "edits"
+  ],
+  "additionalProperties": false
+}

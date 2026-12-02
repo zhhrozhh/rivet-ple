@@ -1,0 +1,17 @@
+{
+  "instruction-intake": {
+    "0": {"effort":"xhigh"}, "1": {"effort":"low"}, "2": {"effort":"high"}, "3": {"effort":"xhigh"}
+  },
+  "task-planning": {
+    "0": {"effort":"high","overview":"intake"}, "1": {"effort":"high"}, "2": {"effort":"low"}
+  },
+  "task_review": {
+    "0": {"effort":"high","overview":"intake"}, "1": {"effort":"high"}, "2": {"effort":"xhigh"}, "3": {"effort":"low"}
+  },
+  "task_finalize": {
+    "0": {"effort":"xhigh","overview":"task_review"}, "1": {"effort":"xhigh"}, "2": {"effort":"high"}, "3": {"effort":"low"}
+  },
+  "task_acceptance": {
+    "0": {"effort":"high"}, "1": {"effort":"medium"}, "2": {"effort":"low"}
+  }
+}

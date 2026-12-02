@@ -30,8 +30,8 @@ def inspect_file(name, data, rules, problems, depth=0):
                     continue
                 inspect_file(item.filename, archive.read(item), rules, problems, depth + 1)
     elif suffix == ".pdf":
-        import fitz
-        with fitz.open(stream=data, filetype="pdf") as pdf:
+        import pymupdf
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
             rule = rules.get(PurePosixPath(name).name, {})
             minimum = rule.get("min_pages", 1)
             if len(pdf) < minimum:
@@ -62,6 +62,9 @@ def validate(paths, rules):
                 problems.append(f"{name}: file too large to check")
                 continue
             inspect_file(name, path.read_bytes(), rules, problems)
+        except (ImportError, TypeError, AttributeError, NameError, AssertionError):
+            # Validator implementation or dependency fault: preserve the traceback.
+            raise
         except Exception as error:
             problems.append(f"{name}: {type(error).__name__}: {error}")
     return problems

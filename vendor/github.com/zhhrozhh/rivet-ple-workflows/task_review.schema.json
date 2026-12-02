@@ -1,0 +1,126 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "1.0"
+      ]
+    },
+    "reviewed_tasks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "dependency",
+              "artifact_contract",
+              "verification",
+              "requirement",
+              "milestone",
+              "publication",
+              "resource",
+              "decomposition"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "major",
+              "minor"
+            ]
+          },
+          "plan_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "finding": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "locator": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "observation": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source",
+                "locator",
+                "observation"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "impact": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "suggested_fix": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "retest": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "category",
+          "severity",
+          "plan_refs",
+          "finding",
+          "evidence",
+          "impact",
+          "suggested_fix",
+          "retest"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "reviewed_tasks",
+    "issues",
+    "limitations"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Forward a Rivet CLI turn to t3. The local process supplies authorized PNG bytes."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+if "-p" in args:
+    i = args.index("-p")
+    prompt = args[i+1]
+    del args[i:i+2]
+elif "-p=" in args:
+    args.remove("-p=")
+    i = args.index("--input-format")
+    del args[i:i+2]
+    prompt = json.load(sys.stdin)["message"]["content"]
+else:
+    sys.exit("expected print mode")
+
+folder = os.environ.get("RIVET_PREVIEW_FOLDER")
+images = []
+if folder:
+    folder = Path(folder)
+    count = len(list(folder.glob("*.b64")))
+    images = [(folder / f"{i}.b64").read_text() for i in range(count)]
+request = json.dumps({"argv":args, "prompt":prompt, "images":images}).encode()
+ssh = ["ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=12","-o","ServerAliveInterval=30",
+       "-o","ServerAliveCountMax=4","root@server.t3","python3 ~/.local/share/rivet-wind-t3/infer_visual.py"]
+print(json.dumps({"event":"rivet_ssh_start","unix_ns":time.time_ns(),"request_bytes":len(request)}),file=sys.stderr,flush=True)
+result = subprocess.run(ssh, input=request)
+if images and result.returncode == 0:
+    for i in range(len(images)):
+        (folder / f"{i}.seen").touch()
+sys.exit(result.returncode)

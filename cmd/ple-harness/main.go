@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/zhhrozhh/rivet-engine/claudecli"
 	"io"
 	"log"
 	"net"
@@ -13,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,6 +27,7 @@ import (
 )
 
 type reply struct {
+	ID    uint64
 	Frame json.RawMessage
 	Value json.RawMessage
 	Error string
@@ -31,21 +35,26 @@ type reply struct {
 type host struct {
 	mu      sync.Mutex
 	input   *json.Encoder
-	replies chan reply
+	pending sync.Map
+	seq     uint64
+	closed  chan struct{}
 }
 
 func (h *host) send(v interface{}) error { h.mu.Lock(); defer h.mu.Unlock(); return h.input.Encode(v) }
 func (h *host) Call(ctx context.Context, op string, args json.RawMessage) (json.RawMessage, error) {
-	if err := h.send(map[string]interface{}{"op": op, "args": args}); err != nil {
+	id := atomic.AddUint64(&h.seq, 1)
+	replies := make(chan reply, 1)
+	h.pending.Store(id, replies)
+	defer h.pending.Delete(id)
+	if err := h.send(map[string]interface{}{"id": id, "op": op, "args": args}); err != nil {
 		return nil, err
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case r, ok := <-h.replies:
-		if !ok {
-			return nil, io.ErrUnexpectedEOF
-		}
+	case <-h.closed:
+		return nil, io.ErrUnexpectedEOF
+	case r := <-replies:
 		if r.Error != "" {
 			return nil, errors.New(r.Error)
 		}
@@ -54,71 +63,83 @@ func (h *host) Call(ctx context.Context, op string, args json.RawMessage) (json.
 }
 
 // Subscription models return one decision with no local tools enabled.
-func (h *host) subscriptionStep(ctx context.Context, prompt string, tools []engine.Tool, results []engine.Result) (engine.ModelStep, error) {
-	var step engine.ModelStep
-	agent := "router"
-	if len(tools) > 0 {
-		agent = "task-agent"
-		if results != nil {
-			data, err := json.Marshal(results)
-			if err != nil {
-				return step, err
+func (h *host) subscriptionStep(session string) engine.Step {
+	return func(ctx context.Context, prompt string, tools []engine.Tool, results []engine.Result) (engine.ModelStep, error) {
+		var step engine.ModelStep
+		results, images := engine.PreviewResults(results)
+		agent := "router"
+		if len(tools) > 0 {
+			agent = "task-agent"
+			if results != nil {
+				for _, r := range results {
+					log.Printf("rivet tool_result session=%s name=%s args_bytes=%d result_bytes=%d", session, r.Name, len(r.Args), len(r.Value))
+				}
+				data, err := json.Marshal(engine.ResultReceipts(results))
+				if err != nil {
+					return step, err
+				}
+				prompt += "\nTool results: " + string(data)
+			} else {
+				data, err := json.Marshal(tools)
+				if err != nil {
+					return step, err
+				}
+				prompt += "\nAvailable functions: " + string(data)
 			}
-			prompt = "Tool results: " + string(data)
-		} else {
-			data, err := json.Marshal(tools)
-			if err != nil {
-				return step, err
+			prompt += "\nReturn one JSON object: {\"calls\":[{\"name\":\"function name\",\"args\":{}}]} for actions, or {\"text\":\"final answer as a string\"} when finished."
+		}
+		for attempt := 0; ; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return engine.ModelStep{}, err
 			}
-			prompt += "\nAvailable functions: " + string(data)
+			request := map[string]interface{}{"agent": agent, "prompt": prompt, "session": session, "effort": engine.ThinkingLevel(ctx)}
+			if attempt == 0 && len(images) > 0 {
+				request["images"] = images
+			}
+			if attempt > 0 {
+				request["require_resume"] = true
+				request["effort"] = "low"
+				if fixed := os.Getenv("RIVET_FIXED_EFFORT"); fixed != "" {
+					request["effort"] = fixed
+				}
+			}
+			args, err := json.Marshal(request)
+			if err != nil {
+				return engine.ModelStep{}, err
+			}
+			raw, err := h.Call(ctx, "model", args)
+			if err != nil {
+				return engine.ModelStep{}, err
+			}
+			var answer string
+			if err = json.Unmarshal(raw, &answer); err != nil {
+				return engine.ModelStep{}, err
+			}
+			if len(tools) == 0 {
+				return engine.ModelStep{Text: answer}, nil
+			}
+			step = engine.ModelStep{}
+			err = json.Unmarshal([]byte(engine.JSONText(answer)), &step)
+			if err == nil && step.Text == "" && len(step.Calls) == 0 {
+				err = errors.New("expected a nonempty text response or calls array")
+			}
+			if err == nil {
+				return step, nil
+			}
+			if attempt == 4 {
+				return engine.ModelStep{}, fmt.Errorf("invalid agy decision after four corrections: %w", err)
+			}
+			detail := err.Error()
+			var syntax *json.SyntaxError
+			if errors.As(err, &syntax) {
+				detail = fmt.Sprintf("%s at byte %d", detail, syntax.Offset)
+			}
+			prompt = "Your previous response could not be parsed: " + detail + ". No tool from that batch was executed. Resend the complete intended batch as one valid JSON object, or a text decision if finished. Escape backslashes, quotes and newlines inside JSON strings."
 		}
-		prompt += "\nReturn one JSON object: {\"calls\":[{\"name\":\"function name\",\"args\":{}}]} for actions, or {\"text\":\"final answer as a string\"} when finished."
-	}
-	for attempt := 0; ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return engine.ModelStep{}, err
-		}
-		request := map[string]interface{}{"agent": agent, "prompt": prompt}
-		if attempt > 0 {
-			request["require_resume"] = true
-		}
-		args, err := json.Marshal(request)
-		if err != nil {
-			return engine.ModelStep{}, err
-		}
-		raw, err := h.Call(ctx, "model", args)
-		if err != nil {
-			return engine.ModelStep{}, err
-		}
-		var answer string
-		if err = json.Unmarshal(raw, &answer); err != nil {
-			return engine.ModelStep{}, err
-		}
-		if len(tools) == 0 {
-			return engine.ModelStep{Text: answer}, nil
-		}
-		step = engine.ModelStep{}
-		err = json.Unmarshal([]byte(engine.JSONText(answer)), &step)
-		if err == nil && step.Text == "" && len(step.Calls) == 0 {
-			err = errors.New("expected a nonempty text response or calls array")
-		}
-		if err == nil {
-			return step, nil
-		}
-		if attempt == 4 {
-			return engine.ModelStep{}, fmt.Errorf("invalid agy decision after four corrections: %w", err)
-		}
-		detail := err.Error()
-		var syntax *json.SyntaxError
-		if errors.As(err, &syntax) {
-			detail = fmt.Sprintf("%s at byte %d", detail, syntax.Offset)
-		}
-		prompt = "Your previous response could not be parsed: " + detail + ". No tool from that batch was executed. Resend the complete intended batch as one valid JSON object, or a text decision if finished. Escape backslashes, quotes and newlines inside JSON strings."
 	}
 }
 
 type server struct {
-	registry       engine.Registry
 	python, worker string
 }
 
@@ -157,7 +178,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, stop = context.WithTimeout(ctx, time.Duration(task.Limits.Seconds)*time.Second)
 		defer stop()
 	}
-	run := func() (string, error) {
+	run := func() (outcome string, runErr error) {
 		cmd := exec.Command(s.python, s.worker)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Stderr = os.Stderr
@@ -189,7 +210,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			cmd.Wait()
 			timer.Stop()
 		}()
-		h := &host{input: json.NewEncoder(in), replies: make(chan reply, 1)}
+		h := &host{input: json.NewEncoder(in), closed: make(chan struct{})}
 		if err = h.send(raw); err != nil {
 			return "", err
 		}
@@ -216,7 +237,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		go func() {
-			defer close(h.replies)
+			defer close(h.closed)
 			dec := json.NewDecoder(out)
 			for {
 				var m reply
@@ -228,12 +249,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						cancel()
 						return
 					}
-				} else {
-					select {
-					case h.replies <- m:
-					case <-ctx.Done():
-						return
-					}
+				} else if waiter, ok := h.pending.Load(m.ID); ok {
+					waiter.(chan reply) <- m
 				}
 			}
 		}()
@@ -252,8 +269,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The validator has a host-only exec operation. Model functions must always
 		// pass through the tool allowlist and have their arguments wrapped for dispatch.
 		loop.Execute = func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-			if name == "exec" {
-				return h.Call(ctx, "exec", args)
+			if name == "read_json" || name == "exec" || name == "prepare_views" {
+				return h.Call(ctx, name, args)
 			}
 			payload, err := json.Marshal(engine.Invocation{Name: name, Args: args})
 			if err != nil {
@@ -261,20 +278,108 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return h.Call(ctx, "tool", payload)
 		}
-		if os.Getenv("RIVET_SUBSCRIPTION") == "1" {
-			loop.Model = h.subscriptionStep
-		} else {
-			client := gemini.Client{Base: os.Getenv("GOOGLE_GEMINI_BASE_URL"), Key: os.Getenv("GEMINI_API_KEY"), Model: os.Getenv("MODEL_NAME")}
-			client.Usage = func(u gemini.Usage) error {
-				return write(map[string]interface{}{"type": "usage", "model": client.Model, "input_tokens": u.Input, "cache_read_tokens": u.Cached, "output_tokens": u.Output + u.Thoughts})
-			}
-			loop.Model = client.Step
+		subscription := os.Getenv("RIVET_SUBSCRIPTION") == "1"
+		claudeDir, err := os.MkdirTemp("", "rivet-model-")
+		if err != nil {
+			return "", err
 		}
-		prepared, err := workflows.Prepare(ctx, &loop, t)
+		defer os.RemoveAll(claudeDir)
+		archive, err := newTrainingArchive()
+		if err != nil {
+			return "", err
+		}
+		defer func() {
+			if runErr == nil && ctx.Err() == nil {
+				runErr = archive.complete(outcome)
+				return
+			}
+			status := "failed"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				status = "timed_out"
+			} else if ctx.Err() != nil {
+				status = "cancelled"
+			}
+			if e := archive.terminal(status, fmt.Sprintf("%s\n%v", outcome, runErr)); e != nil {
+				log.Printf("training archive: %v", e)
+			}
+		}()
+		providerSession := func(ctx context.Context, stage string) (engine.Step, error) {
+			if os.Getenv("RIVET_LOCAL_PROVIDER") == "claude-cli" {
+				client := claudecli.Client{Model: os.Getenv("RIVET_CLAUDE_MODEL"), Directory: claudeDir}
+				return client.Step, nil
+			}
+			if subscription {
+				args, err := json.Marshal(map[string]string{"stage": stage, "session": stage})
+				if err != nil {
+					return nil, err
+				}
+				_, err = h.Call(ctx, "new_session", args)
+				if err != nil {
+					return nil, err
+				}
+				return h.subscriptionStep(stage), nil
+			} else {
+				client := gemini.Client{Base: os.Getenv("GOOGLE_GEMINI_BASE_URL"), Key: os.Getenv("GEMINI_API_KEY"), Model: os.Getenv("MODEL_NAME")}
+				client.Usage = func(u gemini.Usage) error {
+					return write(map[string]interface{}{"type": "usage", "model": client.Model, "input_tokens": u.Input, "cache_read_tokens": u.Cached, "output_tokens": u.Output + u.Thoughts})
+				}
+				return client.Step, nil
+			}
+		}
+		makeSession := func(ctx context.Context, stage string) (engine.Step, error) {
+			step, e := providerSession(ctx, stage)
+			if e != nil {
+				return nil, e
+			}
+			return archive.wrap(stage, step)
+		}
+		newSession := func(ctx context.Context, stage string) error {
+			step, err := makeSession(ctx, stage)
+			loop.Model = step
+			return err
+		}
+		if err := newSession(ctx, "intake"); err != nil {
+			return "", err
+		}
+		prepared, dir, err := workflows.PlanExecution(ctx, &loop, t)
 		if err != nil {
 			return "", fmt.Errorf("instruction intake: %w", err)
 		}
-		return s.registry.Run(ctx, &loop, prepared)
+		if err := newSession(ctx, "task_review"); err != nil {
+			return "", err
+		}
+		_, err = workflows.ReviewTaskPlan(ctx, &loop, t, dir)
+		if err != nil {
+			return "", fmt.Errorf("task review: %w", err)
+		}
+		if err := newSession(ctx, "task_finalize"); err != nil {
+			return "", err
+		}
+		finalPlan, err := workflows.FinalizeTaskPlan(ctx, &loop, t, dir)
+		if err != nil {
+			return "", fmt.Errorf("task finalization: %w", err)
+		}
+		limit := 4
+		if v := os.Getenv("RIVET_MAX_PARALLEL"); v != "" {
+			limit, err = strconv.Atoi(v)
+			if err != nil || limit < 1 {
+				return "", fmt.Errorf("invalid RIVET_MAX_PARALLEL")
+			}
+		}
+		read := func(path string) (json.RawMessage, error) {
+			args, _ := json.Marshal(map[string]string{"path": path})
+			return h.Call(ctx, "read_json", args)
+		}
+		plan, err := read(finalPlan)
+		if err != nil {
+			return "", err
+		}
+		intake, err := read(dir + "/intake.json")
+		if err != nil {
+			return "", err
+		}
+		return workflows.DispatchReady(ctx, plan, intake, prepared, dir, &loop, makeSession, limit)
+
 	}
 	answer, err := run()
 	if ctx.Err() != nil {
@@ -289,6 +394,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "learning" {
+		if err := runLearning(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -302,9 +413,6 @@ func main() {
 		log.Fatal(err)
 	}
 	s := server{python: *python, worker: path}
-	if err := workflows.Register(&s.registry); err != nil {
-		log.Fatal(err)
-	}
 	l, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)

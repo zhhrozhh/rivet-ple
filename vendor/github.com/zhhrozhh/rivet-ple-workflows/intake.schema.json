@@ -11,12 +11,13 @@
     "task_plan",
     "file_catalog",
     "open_issues",
-    "notes"
+    "notes",
+    "references"
   ],
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": "1.0"
+      "const": "1.1"
     },
     "task_summary": {
       "type": "string",
@@ -241,6 +242,42 @@
       "items": {
         "type": "string",
         "pattern": "\\S"
+      }
+    },
+    "references": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "claims",
+          "source",
+          "locator",
+          "quote"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "claims": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "source": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "locator": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quote": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
       }
     }
   }

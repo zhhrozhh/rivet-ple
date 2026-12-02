@@ -104,6 +104,8 @@ func parseProcedureLines(lines []string) []ParsedStep {
 		s := parseStepLine(line)
 		if s != nil {
 			steps = append(steps, *s)
+		} else if len(steps) > 0 && len(strings.TrimLeft(line, " \t")) < len(line) {
+			steps[len(steps)-1].Text += "\n" + line
 		}
 	}
 	return steps
